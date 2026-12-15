@@ -1,0 +1,571 @@
+"use client";
+
+import { ArrowLeft, CheckCircle2, Loader2, QrCode } from "lucide-react";
+import dynamic from "next/dynamic";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useCallback, useEffect, useMemo, useState } from "react";
+
+import { OnlinePaymentModal } from "@/components/OnlinePaymentModal";
+import { useStore } from "@/context/StoreContext";
+import { ApiError, createOrder, createPaymentOrder, quoteCart } from "@/lib/api";
+import { createIdempotencyKey, formatINR } from "@/lib/format";
+import type {
+  CartQuoteResponse,
+  CreatePaymentOrderResponse,
+  DeliveryCheckResponse,
+  OrderType,
+  PaymentMethod,
+} from "@/types/api";
+
+const DeliveryMapPicker = dynamic(() => import("@/components/DeliveryMapPicker"), {
+  ssr: false,
+  loading: () => <div className="h-64 animate-pulse rounded-xl bg-stone-200" />,
+});
+
+export default function CheckoutPage() {
+  const router = useRouter();
+  const {
+    items,
+    restaurant,
+    orderType,
+    setOrderType,
+    qrToken,
+    tableNumber,
+    clearCart,
+    subtotalPaise,
+  } = useStore();
+
+  const [customerName, setCustomerName] = useState("");
+  const [customerPhone, setCustomerPhone] = useState("");
+  const [customerEmail, setCustomerEmail] = useState("");
+
+  const [addressLine1, setAddressLine1] = useState("");
+  const [addressLine2, setAddressLine2] = useState("");
+  const [landmark, setLandmark] = useState("");
+  const [city, setCity] = useState("");
+  const [pincode, setPincode] = useState("");
+  const [deliveryLat, setDeliveryLat] = useState<number | null>(null);
+  const [deliveryLng, setDeliveryLng] = useState<number | null>(null);
+  const [deliveryCheck, setDeliveryCheck] = useState<DeliveryCheckResponse | null>(null);
+
+  const [specialInstructions, setSpecialInstructions] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("COD");
+  const [quote, setQuote] = useState<CartQuoteResponse | null>(null);
+
+  const [submitting, setSubmitting] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [pendingPaymentOrder, setPendingPaymentOrder] =
+    useState<CreatePaymentOrderResponse | null>(null);
+  const [createdOrderNumber, setCreatedOrderNumber] = useState<string | null>(null);
+
+  const idempotencyKey = useMemo(() => createIdempotencyKey(), []);
+
+  useEffect(() => {
+    if (restaurant) {
+      if (!restaurant.cod_enabled && restaurant.online_payment_enabled) {
+        setPaymentMethod("ONLINE");
+      } else if (restaurant.cod_enabled) {
+        setPaymentMethod("COD");
+      }
+    }
+  }, [restaurant]);
+
+  useEffect(() => {
+    if (items.length === 0) return;
+    let active = true;
+    quoteCart({
+      orderType,
+      items,
+      latitude: orderType === "DELIVERY" && deliveryCheck?.eligible ? deliveryLat : null,
+      longitude: orderType === "DELIVERY" && deliveryCheck?.eligible ? deliveryLng : null,
+    })
+      .then((res) => {
+        if (active) setQuote(res);
+      })
+      .catch(() => {
+        if (active) setQuote(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [items, orderType, deliveryLat, deliveryLng, deliveryCheck]);
+
+  const handleLocationChange = useCallback(
+    (lat: number, lng: number, check: DeliveryCheckResponse) => {
+      setDeliveryLat(lat);
+      setDeliveryLng(lng);
+      setDeliveryCheck(check);
+    },
+    [],
+  );
+
+  if (items.length === 0) {
+    return (
+      <div className="mx-auto max-w-xl px-4 py-16 text-center">
+        <h1 className="font-display text-2xl font-semibold text-brand-ink">
+          Nothing to check out yet
+        </h1>
+        <p className="mt-2 text-sm text-brand-muted">
+          Select dishes from the menu before proceeding to checkout.
+        </p>
+        <Link
+          href="/menu"
+          className="mt-6 inline-flex min-h-[48px] items-center rounded-full bg-brand-accent px-6 py-3 text-sm font-semibold text-white"
+        >
+          Go to Menu
+        </Link>
+      </div>
+    );
+  }
+
+  const deliveryBlocked =
+    orderType === "DELIVERY" &&
+    (deliveryLat === null ||
+      deliveryLng === null ||
+      !deliveryCheck?.eligible ||
+      (quote ? quote.subtotal_paise : subtotalPaise) < (deliveryCheck?.min_order_paise ?? 0));
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+    setErrorMessage(null);
+
+    if (orderType === "DINE_IN" && !qrToken) {
+      setErrorMessage("Please scan a table QR code to place a dine-in order.");
+      return;
+    }
+
+    if (orderType === "DELIVERY") {
+      if (deliveryLat === null || deliveryLng === null) {
+        setErrorMessage("Please select your delivery pin on the map.");
+        return;
+      }
+      if (deliveryCheck && !deliveryCheck.eligible) {
+        setErrorMessage(
+          deliveryCheck.reason ?? "Selected location is outside our active delivery area.",
+        );
+        return;
+      }
+    }
+
+    setSubmitting(true);
+    try {
+      const created = await createOrder({
+        orderType,
+        paymentMethod,
+        customerName: customerName.trim(),
+        customerPhone: customerPhone.trim(),
+        customerEmail: customerEmail.trim() || undefined,
+        qrToken,
+        deliveryAddress:
+          orderType === "DELIVERY"
+            ? {
+                address_line1: addressLine1.trim(),
+                address_line2: addressLine2.trim() || undefined,
+                landmark: landmark.trim() || undefined,
+                city: city.trim() || undefined,
+                pincode: pincode.trim() || undefined,
+                latitude: deliveryLat,
+                longitude: deliveryLng,
+              }
+            : null,
+        specialInstructions: specialInstructions.trim() || undefined,
+        items,
+        idempotencyKey,
+      });
+
+      try {
+        sessionStorage.setItem(`order_phone_${created.order_number}`, customerPhone.trim());
+      } catch {
+        // Ignore sessionStorage error
+      }
+
+      if (paymentMethod === "ONLINE") {
+        const gwOrder = await createPaymentOrder(created.id);
+        setCreatedOrderNumber(created.order_number);
+        setPendingPaymentOrder(gwOrder);
+        setSubmitting(false);
+        return;
+      }
+
+      clearCart();
+      router.push(
+        `/orders/${encodeURIComponent(created.order_number)}?phone=${encodeURIComponent(
+          customerPhone.trim(),
+        )}`,
+      );
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setErrorMessage(err.message);
+      } else {
+        setErrorMessage("Unable to place order right now. Please try again.");
+      }
+      setSubmitting(false);
+    }
+  };
+
+  const channels: Array<{ type: OrderType; label: string; enabled: boolean }> = [
+    { type: "DELIVERY", label: "Home Delivery", enabled: restaurant?.delivery_enabled ?? true },
+    { type: "TAKEAWAY", label: "Takeaway", enabled: restaurant?.takeaway_enabled ?? true },
+  ];
+
+  return (
+    <div className="mx-auto max-w-4xl space-y-6 px-4 py-6 sm:px-6">
+      <Link
+        href="/cart"
+        className="inline-flex min-h-[40px] items-center gap-1.5 text-sm font-medium text-brand-muted hover:text-brand-ink"
+      >
+        <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+        Back to Cart
+      </Link>
+
+      <h1 className="font-display text-2xl font-bold tracking-tight text-brand-ink sm:text-3xl">
+        Guest Checkout
+      </h1>
+
+      {errorMessage && (
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900"
+        >
+          {errorMessage}
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="grid gap-6 lg:grid-cols-12">
+        <div className="space-y-6 lg:col-span-7">
+          {/* Customer Contact */}
+          <section className="space-y-4 rounded-xl border border-brand-border bg-white p-5">
+            <h2 className="font-display text-lg font-semibold text-brand-ink">
+              Contact Information
+            </h2>
+            <p className="text-xs text-brand-muted">
+              No account needed. We use your mobile number for live order updates.
+            </p>
+
+            <div>
+              <label htmlFor="checkout-name" className="block text-sm font-medium text-brand-ink">
+                Full Name *
+              </label>
+              <input
+                id="checkout-name"
+                type="text"
+                required
+                minLength={2}
+                maxLength={120}
+                value={customerName}
+                onChange={(e) => setCustomerName(e.target.value)}
+                placeholder="Enter your name"
+                className="mt-1.5 min-h-[44px] w-full rounded-lg border border-brand-border px-3 py-2 text-sm"
+              />
+            </div>
+
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="checkout-phone" className="block text-sm font-medium text-brand-ink">
+                  Mobile Number (10 digits) *
+                </label>
+                <input
+                  id="checkout-phone"
+                  type="tel"
+                  required
+                  value={customerPhone}
+                  onChange={(e) => setCustomerPhone(e.target.value)}
+                  placeholder="9876543210"
+                  className="mt-1.5 min-h-[44px] w-full rounded-lg border border-brand-border px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="checkout-email" className="block text-sm font-medium text-brand-ink">
+                  Email (optional)
+                </label>
+                <input
+                  id="checkout-email"
+                  type="email"
+                  value={customerEmail}
+                  onChange={(e) => setCustomerEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="mt-1.5 min-h-[44px] w-full rounded-lg border border-brand-border px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+          </section>
+
+          {/* Order Type & Delivery Location */}
+          <section className="space-y-4 rounded-xl border border-brand-border bg-white p-5">
+            <h2 className="font-display text-lg font-semibold text-brand-ink">Order Type</h2>
+
+            {qrToken && tableNumber ? (
+              <div className="flex items-center gap-2.5 rounded-lg border border-emerald-200 bg-emerald-50 p-3.5 text-sm font-semibold text-emerald-950">
+                <QrCode className="h-4 w-4 text-emerald-700" aria-hidden="true" />
+                <span>Dine-In · Verified for {tableNumber}</span>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                {channels
+                  .filter((ch) => ch.enabled)
+                  .map((ch) => (
+                    <button
+                      key={ch.type}
+                      type="button"
+                      onClick={() => setOrderType(ch.type)}
+                      className={`min-h-[48px] rounded-lg border px-4 py-2 text-sm font-semibold transition-colors ${
+                        orderType === ch.type
+                          ? "border-brand-accent bg-amber-50/70 text-brand-ink"
+                          : "border-brand-border bg-white text-brand-muted hover:border-brand-muted"
+                      }`}
+                    >
+                      {ch.label}
+                    </button>
+                  ))}
+              </div>
+            )}
+
+            {orderType === "DELIVERY" && (
+              <div className="space-y-4 border-t border-brand-border pt-4">
+                <h3 className="text-sm font-semibold text-brand-ink">
+                  Pin Delivery Location on Map *
+                </h3>
+                <DeliveryMapPicker
+                  restaurant={restaurant}
+                  latitude={deliveryLat}
+                  longitude={deliveryLng}
+                  onLocationChange={handleLocationChange}
+                />
+
+                <div>
+                  <label htmlFor="addr-1" className="block text-xs font-medium text-brand-muted">
+                    House / Flat / Street Address *
+                  </label>
+                  <input
+                    id="addr-1"
+                    type="text"
+                    required
+                    minLength={3}
+                    value={addressLine1}
+                    onChange={(e) => setAddressLine1(e.target.value)}
+                    placeholder="Flat 402, Residency Block B"
+                    className="mt-1 min-h-[44px] w-full rounded-lg border border-brand-border px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="addr-2" className="block text-xs font-medium text-brand-muted">
+                      Area / Locality
+                    </label>
+                    <input
+                      id="addr-2"
+                      type="text"
+                      value={addressLine2}
+                      onChange={(e) => setAddressLine2(e.target.value)}
+                      className="mt-1 min-h-[44px] w-full rounded-lg border border-brand-border px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="landmark" className="block text-xs font-medium text-brand-muted">
+                      Landmark
+                    </label>
+                    <input
+                      id="landmark"
+                      type="text"
+                      value={landmark}
+                      onChange={(e) => setLandmark(e.target.value)}
+                      className="mt-1 min-h-[44px] w-full rounded-lg border border-brand-border px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="city" className="block text-xs font-medium text-brand-muted">
+                      City
+                    </label>
+                    <input
+                      id="city"
+                      type="text"
+                      value={city}
+                      onChange={(e) => setCity(e.target.value)}
+                      className="mt-1 min-h-[44px] w-full rounded-lg border border-brand-border px-3 py-2 text-sm"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="pincode" className="block text-xs font-medium text-brand-muted">
+                      PIN Code
+                    </label>
+                    <input
+                      id="pincode"
+                      type="text"
+                      value={pincode}
+                      onChange={(e) => setPincode(e.target.value)}
+                      className="mt-1 min-h-[44px] w-full rounded-lg border border-brand-border px-3 py-2 text-sm"
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+
+            <div>
+              <label htmlFor="order-notes" className="block text-sm font-medium text-brand-ink">
+                Order Instructions (optional)
+              </label>
+              <textarea
+                id="order-notes"
+                rows={2}
+                maxLength={1000}
+                value={specialInstructions}
+                onChange={(e) => setSpecialInstructions(e.target.value)}
+                placeholder="Any delivery or preparation notes..."
+                className="mt-1.5 w-full rounded-lg border border-brand-border px-3 py-2 text-sm"
+              />
+            </div>
+          </section>
+
+          {/* Payment Method */}
+          <section className="space-y-3 rounded-xl border border-brand-border bg-white p-5">
+            <h2 className="font-display text-lg font-semibold text-brand-ink">Payment Method</h2>
+            <div className="space-y-2">
+              {(restaurant?.cod_enabled ?? true) && (
+                <label className="flex min-h-[48px] cursor-pointer items-center justify-between rounded-lg border border-brand-border px-4 py-2.5 text-sm">
+                  <span className="flex items-center gap-3 font-medium text-brand-ink">
+                    <input
+                      type="radio"
+                      name="payment_method"
+                      checked={paymentMethod === "COD"}
+                      onChange={() => setPaymentMethod("COD")}
+                      className="h-4 w-4 accent-[#B45309]"
+                    />
+                    {orderType === "DINE_IN"
+                      ? "Pay at Table / Counter"
+                      : orderType === "TAKEAWAY"
+                        ? "Pay on Pickup"
+                        : "Cash on Delivery"}
+                  </span>
+                </label>
+              )}
+
+              {(restaurant?.online_payment_enabled ?? true) && (
+                <label className="flex min-h-[48px] cursor-pointer items-center justify-between rounded-lg border border-brand-border px-4 py-2.5 text-sm">
+                  <span className="flex items-center gap-3 font-medium text-brand-ink">
+                    <input
+                      type="radio"
+                      name="payment_method"
+                      checked={paymentMethod === "ONLINE"}
+                      onChange={() => setPaymentMethod("ONLINE")}
+                      className="h-4 w-4 accent-[#B45309]"
+                    />
+                    Online Payment (UPI / Card — Sandbox)
+                  </span>
+                </label>
+              )}
+            </div>
+          </section>
+        </div>
+
+        {/* Summary & Place Order */}
+        <aside className="lg:col-span-5">
+          <div className="space-y-4 rounded-xl border border-brand-border bg-white p-5">
+            <h2 className="font-display text-lg font-semibold text-brand-ink">Order Summary</h2>
+
+            <ul className="divide-y divide-brand-border text-sm">
+              {items.map((item) => (
+                <li key={item.key} className="flex justify-between gap-2 py-2">
+                  <span className="text-brand-ink">
+                    {item.quantity} × {item.item_name}
+                    {item.variant_name ? ` (${item.variant_name})` : ""}
+                  </span>
+                  <span className="tabular-price shrink-0 font-medium">
+                    {formatINR(
+                      (item.unit_price_paise +
+                        item.addons.reduce((s, a) => s + a.price_paise, 0)) *
+                        item.quantity,
+                    )}
+                  </span>
+                </li>
+              ))}
+            </ul>
+
+            <dl className="space-y-2 border-t border-brand-border pt-3 text-sm">
+              <div className="flex justify-between">
+                <dt className="text-brand-muted">Subtotal</dt>
+                <dd className="tabular-price font-medium">
+                  {formatINR(quote ? quote.subtotal_paise : subtotalPaise)}
+                </dd>
+              </div>
+              {quote && quote.tax_paise > 0 && (
+                <div className="flex justify-between">
+                  <dt className="text-brand-muted">{quote.tax_label}</dt>
+                  <dd className="tabular-price font-medium">{formatINR(quote.tax_paise)}</dd>
+                </div>
+              )}
+              {orderType === "DELIVERY" && (
+                <div className="flex justify-between">
+                  <dt className="text-brand-muted">Delivery Fee</dt>
+                  <dd className="tabular-price font-medium">
+                    {deliveryCheck?.eligible
+                      ? formatINR(deliveryCheck.delivery_fee_paise)
+                      : "Select map pin"}
+                  </dd>
+                </div>
+              )}
+              <div className="flex justify-between border-t border-brand-border pt-3 text-base font-bold text-brand-ink">
+                <dt>Total</dt>
+                <dd className="tabular-price">
+                  {formatINR(quote ? quote.total_paise : subtotalPaise)}
+                </dd>
+              </div>
+            </dl>
+
+            {orderType === "DELIVERY" &&
+              deliveryCheck?.eligible &&
+              (quote ? quote.subtotal_paise : subtotalPaise) < deliveryCheck.min_order_paise && (
+                <p className="rounded-lg bg-amber-50 p-3 text-xs font-medium text-amber-950">
+                  Minimum order for {deliveryCheck.zone_name} is{" "}
+                  {formatINR(deliveryCheck.min_order_paise)}.
+                </p>
+              )}
+
+            <button
+              type="submit"
+              disabled={
+                submitting || !(restaurant?.is_accepting_orders ?? true) || deliveryBlocked
+              }
+              className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-full bg-brand-accent px-5 py-3 text-sm font-semibold text-white transition-colors hover:bg-brand-accent-hover disabled:cursor-not-allowed disabled:bg-stone-300 disabled:text-stone-600"
+            >
+              {submitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  <span>Confirming with kitchen...</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
+                  <span>Place Order</span>
+                </>
+              )}
+            </button>
+          </div>
+        </aside>
+      </form>
+
+      <OnlinePaymentModal
+        paymentOrder={pendingPaymentOrder}
+        restaurantName={restaurant?.name ?? "Restaurant"}
+        customerName={customerName.trim()}
+        customerPhone={customerPhone.trim()}
+        onComplete={() => {
+          const orderNum = createdOrderNumber ?? pendingPaymentOrder?.order_number;
+          setPendingPaymentOrder(null);
+          clearCart();
+          if (orderNum) {
+            router.push(
+              `/orders/${encodeURIComponent(orderNum)}?phone=${encodeURIComponent(
+                customerPhone.trim(),
+              )}`,
+            );
+          }
+        }}
+      />
+    </div>
+  );
+}

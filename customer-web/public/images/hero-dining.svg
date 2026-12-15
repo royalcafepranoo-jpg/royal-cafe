@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 640" fill="none">
+  <rect width="1200" height="640" fill="#231D18"/>
+  <circle cx="920" cy="310" r="210" fill="#2E251E"/>
+  <circle cx="920" cy="310" r="168" fill="#FAF5ED"/>
+  <circle cx="920" cy="310" r="142" fill="#B45309"/>
+  <circle cx="885" cy="278" r="28" fill="#E89E3C"/>
+  <circle cx="955" cy="285" r="24" fill="#D97706"/>
+  <circle cx="912" cy="346" r="26" fill="#E89E3C"/>
+  <circle cx="965" cy="340" r="16" fill="#15803D"/>
+  <circle cx="866" cy="332" r="12" fill="#15803D"/>
+  <circle cx="660" cy="435" r="95" fill="#2E251E"/>
+  <circle cx="660" cy="435" r="76" fill="#F2E8D8"/>
+  <ellipse cx="660" cy="435" rx="54" ry="44" fill="#D9A05B"/>
+  <circle cx="645" cy="425" r="8" fill="#6B3F1D"/>
+  <circle cx="678" cy="442" r="7" fill="#6B3F1D"/>
+  <circle cx="665" cy="415" r="5" fill="#15803D"/>
+  <circle cx="655" cy="200" r="78" fill="#2E251E"/>
+  <circle cx="655" cy="200" r="62" fill="#FAF5ED"/>
+  <circle cx="655" cy="200" r="46" fill="#15803D" fill-opacity="0.18"/>
+  <circle cx="655" cy="200" r="32" fill="#65A30D"/>
+</svg>

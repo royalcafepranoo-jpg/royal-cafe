@@ -1,0 +1,83 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  /* Royal Cafe and Restaurant: navy and gold, taken from the logo.
+     Stored as RGB channels so Tailwind opacity modifiers (bg-brand-primary/90) work. */
+  --brand-primary: 21 28 54; /* #151c36 */
+  --brand-accent: 148 101 18; /* #946512 */
+  --brand-accent-hover: 122 82 13; /* #7a520d */
+  --brand-gold: 201 162 75; /* #c9a24b */
+  --brand-surface: 250 247 241; /* #faf7f1 */
+  --brand-ink: 21 28 54; /* #151c36 */
+  --brand-muted: 94 90 85; /* #5e5a55 */
+  --brand-border: 232 224 207; /* #e8e0cf */
+}
+
+html {
+  background-color: rgb(var(--brand-surface));
+  color: rgb(var(--brand-ink));
+  scroll-behavior: smooth;
+}
+
+body {
+  min-height: 100vh;
+  background-color: rgb(var(--brand-surface));
+  color: rgb(var(--brand-ink));
+  font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background-color: rgb(var(--brand-accent) / 0.22);
+  color: rgb(var(--brand-ink));
+}
+
+:focus-visible {
+  outline: 2px solid rgb(var(--brand-accent));
+  outline-offset: 2px;
+}
+
+.tabular-price {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Subtle horizontal scrollbar for mobile category tabs */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Soft, layered shadow used on cards and floating bars */
+.shadow-soft {
+  box-shadow:
+    0 1px 2px rgb(21 28 54 / 0.04),
+    0 8px 24px -12px rgb(21 28 54 / 0.18);
+}
+.shadow-lift {
+  box-shadow:
+    0 2px 4px rgb(21 28 54 / 0.05),
+    0 20px 40px -18px rgb(21 28 54 / 0.32);
+}
+
+/* Thin gold rule used under section headings */
+.gold-rule {
+  height: 2px;
+  width: 2.5rem;
+  border-radius: 9999px;
+  background: linear-gradient(90deg, rgb(var(--brand-gold)), transparent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

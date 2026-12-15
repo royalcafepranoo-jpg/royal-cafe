@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: royal-cafe-api
+    runtime: docker
+    rootDir: backend
+    dockerfilePath: ./Dockerfile
+    region: singapore
+    plan: free
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: APP_ENV
+        value: staging
+      - key: DEBUG
+        value: "false"
+      - key: DEFAULT_RESTAURANT_SLUG
+        value: default-restaurant
+      - key: PAYMENT_PROVIDER
+        value: mock
+      - key: MAP_PROVIDER
+        value: osm
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_URL_UNPOOLED
+        sync: false
+      - key: CUSTOMER_WEB_BASE_URL
+        value: https://royal-cafe-five.vercel.app
+      - key: CORS_ORIGINS
+        value: https://royal-cafe-five.vercel.app,https://royal-cafe-royal-cafe1.vercel.app
+      - key: FCM_CREDENTIALS_JSON
+        sync: false

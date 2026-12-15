@@ -1,0 +1,61 @@
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+.idea/
+*.iml
+*.ipr
+*.iws
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+*.pem
+*.key
+service-account*.json
+google-services.json
+
+# Python / Backend
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+backend/uploads/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+dist/
+npm-debug.log*
+
+# Flutter / Dart / Android
+**/doc/api/
+**/ios/Flutter/.last_build_id
+.dart_tool/
+.flutter-plugins-dependencies
+.pub-cache/
+.pub/
+**/build/
+**/coverage/
+app.*.symbols
+app.*.map.json
+**/android/app/debug
+**/android/app/profile
+**/android/app/release
+**/android/.gradle
+
+# Backups & Logs
+_backup_before_redesign/
+backups/
+*.log
+logs/
+.neon
+.vercel/
