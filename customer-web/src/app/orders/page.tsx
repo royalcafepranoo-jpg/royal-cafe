@@ -4,6 +4,8 @@ import { ArrowRight } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 
+import { RecentOrders } from "@/components/order/RecentOrders";
+
 export default function TrackOrderLookupPage() {
   const router = useRouter();
   const [orderNumber, setOrderNumber] = useState("");
@@ -19,6 +21,8 @@ export default function TrackOrderLookupPage() {
 
   return (
     <div className="mx-auto max-w-md space-y-6 px-4 py-10 sm:px-6">
+      <RecentOrders />
+
       <div>
         <h1 className="font-display text-2xl font-bold text-brand-ink">Track Your Order</h1>
         <p className="mt-1 text-sm text-brand-muted">

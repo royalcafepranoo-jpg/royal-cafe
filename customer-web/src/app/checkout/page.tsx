@@ -10,6 +10,14 @@ import { OnlinePaymentModal } from "@/components/OnlinePaymentModal";
 import { useStore } from "@/context/StoreContext";
 import { ApiError, createOrder, createPaymentOrder, quoteCart } from "@/lib/api";
 import { createIdempotencyKey, formatINR } from "@/lib/format";
+import {
+  accessQuery,
+  forgetGuest,
+  getGuestDeviceId,
+  loadGuestProfile,
+  rememberOrder,
+  saveGuestProfile,
+} from "@/lib/guestProfile";
 import type {
   CartQuoteResponse,
   CreatePaymentOrderResponse,
@@ -58,6 +66,39 @@ export default function CheckoutPage() {
   const [pendingPaymentOrder, setPendingPaymentOrder] =
     useState<CreatePaymentOrderResponse | null>(null);
   const [createdOrderNumber, setCreatedOrderNumber] = useState<string | null>(null);
+  const [createdAccessQuery, setCreatedAccessQuery] = useState<string>("");
+  const [returningName, setReturningName] = useState<string | null>(null);
+
+  // Table guests: the QR already says where the food goes, so no phone needed.
+  const isTableOrder = orderType === "DINE_IN" && !!qrToken;
+
+  // Returning guest: fill in what this device remembered last time.
+  useEffect(() => {
+    const saved = loadGuestProfile();
+    if (!saved) return;
+    setCustomerName((v) => v || saved.name);
+    setCustomerPhone((v) => v || saved.phone);
+    setCustomerEmail((v) => v || saved.email);
+    setAddressLine1((v) => v || saved.addressLine1);
+    setAddressLine2((v) => v || saved.addressLine2);
+    setLandmark((v) => v || saved.landmark);
+    setCity((v) => v || saved.city);
+    setPincode((v) => v || saved.pincode);
+    if (saved.name) setReturningName(saved.name);
+  }, []);
+
+  const handleForgetMe = () => {
+    forgetGuest();
+    setReturningName(null);
+    setCustomerName("");
+    setCustomerPhone("");
+    setCustomerEmail("");
+    setAddressLine1("");
+    setAddressLine2("");
+    setLandmark("");
+    setCity("");
+    setPincode("");
+  };
 
   const idempotencyKey = useMemo(() => createIdempotencyKey(), []);
 
@@ -155,9 +196,10 @@ export default function CheckoutPage() {
         orderType,
         paymentMethod,
         customerName: customerName.trim(),
-        customerPhone: customerPhone.trim(),
-        customerEmail: customerEmail.trim() || undefined,
+        customerPhone: isTableOrder ? "" : customerPhone.trim(),
+        customerEmail: isTableOrder ? undefined : customerEmail.trim() || undefined,
         qrToken,
+        guestDeviceId: getGuestDeviceId(),
         deliveryAddress:
           orderType === "DELIVERY"
             ? {
@@ -175,11 +217,38 @@ export default function CheckoutPage() {
         idempotencyKey,
       });
 
-      try {
-        sessionStorage.setItem(`order_phone_${created.order_number}`, customerPhone.trim());
-      } catch {
-        // Ignore sessionStorage error
+      const orderPhone = isTableOrder ? "" : customerPhone.trim();
+      if (orderPhone) {
+        try {
+          sessionStorage.setItem(`order_phone_${created.order_number}`, orderPhone);
+        } catch {
+          // Ignore sessionStorage error
+        }
       }
+
+      // Remember this guest and order on their device for next time.
+      saveGuestProfile({
+        name: customerName,
+        phone: orderPhone,
+        email: isTableOrder ? "" : customerEmail,
+        ...(orderType === "DELIVERY"
+          ? { addressLine1, addressLine2, landmark, city, pincode }
+          : {}),
+      });
+      rememberOrder({
+        orderNumber: created.order_number,
+        orderType,
+        placedAt: created.created_at,
+        totalPaise: created.total_paise,
+        phone: orderPhone || undefined,
+        token: created.tracking_token ?? undefined,
+        lines: items,
+      });
+      const trackQuery = accessQuery({
+        token: created.tracking_token ?? undefined,
+        phone: orderPhone || undefined,
+      });
+      setCreatedAccessQuery(trackQuery);
 
       if (paymentMethod === "ONLINE") {
         const gwOrder = await createPaymentOrder(created.id);
@@ -190,11 +259,7 @@ export default function CheckoutPage() {
       }
 
       clearCart();
-      router.push(
-        `/orders/${encodeURIComponent(created.order_number)}?phone=${encodeURIComponent(
-          customerPhone.trim(),
-        )}&placed=1`,
-      );
+      router.push(`/orders/${encodeURIComponent(created.order_number)}?${trackQuery}&placed=1`);
     } catch (err) {
       if (err instanceof ApiError) {
         setErrorMessage(err.message);
@@ -237,60 +302,88 @@ export default function CheckoutPage() {
         <div className="space-y-6 lg:col-span-7">
           {/* Customer Contact */}
           <section className="space-y-4 rounded-xl border border-brand-border bg-white p-5">
-            <h2 className="font-display text-lg font-semibold text-brand-ink">
-              Contact Information
-            </h2>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="font-display text-lg font-semibold text-brand-ink">
+                {isTableOrder ? "Your Name" : "Contact Information"}
+              </h2>
+              {returningName && (
+                <p className="text-xs text-brand-muted">
+                  Welcome back, <span className="font-semibold text-brand-ink">{returningName}</span>
+                  {" · "}
+                  <button
+                    type="button"
+                    onClick={handleForgetMe}
+                    className="font-semibold text-brand-accent underline-offset-2 hover:underline"
+                  >
+                    Not you?
+                  </button>
+                </p>
+              )}
+            </div>
             <p className="text-xs text-brand-muted">
-              No account needed. We use your mobile number for live order updates.
+              {isTableOrder
+                ? `We'll bring your order to ${tableNumber ?? "your table"}. No phone number needed.`
+                : "No account needed. We use your mobile number for live order updates."}
             </p>
 
             <div>
               <label htmlFor="checkout-name" className="block text-sm font-medium text-brand-ink">
-                Full Name *
+                {isTableOrder ? "Name (optional)" : "Full Name *"}
               </label>
               <input
                 id="checkout-name"
                 type="text"
-                required
+                required={!isTableOrder}
                 minLength={2}
                 maxLength={120}
+                autoComplete="name"
                 value={customerName}
                 onChange={(e) => setCustomerName(e.target.value)}
-                placeholder="Enter your name"
+                placeholder={isTableOrder ? "So staff can call out your order" : "Enter your name"}
                 className="mt-1.5 min-h-[44px] w-full rounded-lg border border-brand-border px-3 py-2 text-sm"
               />
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="checkout-phone" className="block text-sm font-medium text-brand-ink">
-                  Mobile Number (10 digits) *
-                </label>
-                <input
-                  id="checkout-phone"
-                  type="tel"
-                  required
-                  value={customerPhone}
-                  onChange={(e) => setCustomerPhone(e.target.value)}
-                  placeholder="9876543210"
-                  className="mt-1.5 min-h-[44px] w-full rounded-lg border border-brand-border px-3 py-2 text-sm"
-                />
-              </div>
+            {!isTableOrder && (
+              <div className="grid gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="checkout-phone" className="block text-sm font-medium text-brand-ink">
+                    Mobile Number (10 digits) *
+                  </label>
+                  <input
+                    id="checkout-phone"
+                    type="tel"
+                    required
+                    autoComplete="tel-national"
+                    value={customerPhone}
+                    onChange={(e) => setCustomerPhone(e.target.value)}
+                    placeholder="9876543210"
+                    className="mt-1.5 min-h-[44px] w-full rounded-lg border border-brand-border px-3 py-2 text-sm"
+                  />
+                </div>
 
-              <div>
-                <label htmlFor="checkout-email" className="block text-sm font-medium text-brand-ink">
-                  Email (optional)
-                </label>
-                <input
-                  id="checkout-email"
-                  type="email"
-                  value={customerEmail}
-                  onChange={(e) => setCustomerEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  className="mt-1.5 min-h-[44px] w-full rounded-lg border border-brand-border px-3 py-2 text-sm"
-                />
+                <div>
+                  <label htmlFor="checkout-email" className="block text-sm font-medium text-brand-ink">
+                    Email (optional)
+                  </label>
+                  <input
+                    id="checkout-email"
+                    type="email"
+                    autoComplete="email"
+                    value={customerEmail}
+                    onChange={(e) => setCustomerEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="mt-1.5 min-h-[44px] w-full rounded-lg border border-brand-border px-3 py-2 text-sm"
+                  />
+                </div>
               </div>
-            </div>
+            )}
+
+            {!returningName && (
+              <p className="text-[11px] text-brand-muted">
+                Your details are saved on this device only, so next time is quicker.
+              </p>
+            )}
           </section>
 
           {/* Order Type & Delivery Location */}
@@ -559,9 +652,10 @@ export default function CheckoutPage() {
           clearCart();
           if (orderNum) {
             router.push(
-              `/orders/${encodeURIComponent(orderNum)}?phone=${encodeURIComponent(
-                customerPhone.trim(),
-              )}&placed=1`,
+              `/orders/${encodeURIComponent(orderNum)}?${
+                createdAccessQuery ||
+                accessQuery({ phone: customerPhone.trim() })
+              }&placed=1`,
             );
           }
         }}

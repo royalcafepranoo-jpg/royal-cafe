@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/network/dio_client.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/visit_badge.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/order_labels.dart';
 import '../../core/widgets/state_views.dart';
@@ -253,16 +254,23 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                   Row(
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(order.customerName,
-                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
-                          Text(order.customerPhone,
-                              style: const TextStyle(fontSize: 13, color: AppColors.muted)),
-                        ],
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(order.customerName,
+                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                            Text(order.hasPhone ? order.customerPhone : 'No phone given (table order)',
+                                style: const TextStyle(fontSize: 13, color: AppColors.muted)),
+                            if (order.visitNumber != null) ...[
+                              const SizedBox(height: 6),
+                              VisitBadge(visitNumber: order.visitNumber),
+                            ],
+                          ],
+                        ),
                       ),
-                      OutlinedButton.icon(
+                      if (order.hasPhone)
+                        OutlinedButton.icon(
                         onPressed: () async {
                           final uri = Uri(scheme: 'tel', path: order.customerPhone);
                           if (await canLaunchUrl(uri)) {

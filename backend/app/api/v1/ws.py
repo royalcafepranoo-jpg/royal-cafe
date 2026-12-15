@@ -72,20 +72,25 @@ async def owner_orders_ws(
 async def customer_order_ws(
     websocket: WebSocket,
     order_number: str,
-    phone: str = Query(...),
+    phone: str | None = Query(default=None),
+    token: str | None = Query(default=None),
     session_factory: sessionmaker[Session] = Depends(get_session_factory),
 ) -> None:
-    """Customer live order tracking stream verified by order number and phone."""
-    normalized_phone = _normalize_phone_ws(phone)
-    if normalized_phone is None:
-        await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
-        return
+    """Customer live order tracking stream, verified by phone or tracking token."""
+    if token is not None and len(token) >= 16:
+        proof = Order.tracking_token == token
+    else:
+        normalized_phone = _normalize_phone_ws(phone or "")
+        if normalized_phone is None:
+            await websocket.close(code=status.WS_1008_POLICY_VIOLATION)
+            return
+        proof = Order.customer_phone == normalized_phone
 
     with session_factory() as db:
         order = db.scalar(
             select(Order).where(
                 Order.order_number == order_number.strip(),
-                Order.customer_phone == normalized_phone,
+                proof,
             )
         )
         if order is None:

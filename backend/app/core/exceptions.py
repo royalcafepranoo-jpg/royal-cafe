@@ -44,13 +44,23 @@ def register_exception_handlers(app: FastAPI) -> None:
     async def handle_validation_error(
         _request: Request, exc: RequestValidationError
     ) -> JSONResponse:
+        # "ctx" can hold the raw exception object, which JSON can't encode.
+        errors = [{k: v for k, v in err.items() if k != "ctx"} for err in exc.errors()]
+        # Show our own validator messages (e.g. "Please enter your name.") to the
+        # customer instead of a generic one.
+        message = "Request validation failed."
+        for err in errors:
+            msg = str(err.get("msg", ""))
+            if msg.startswith("Value error, "):
+                message = msg.removeprefix("Value error, ")
+                break
         return JSONResponse(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             content={
                 "error": {
                     "code": "VALIDATION_ERROR",
-                    "message": "Request validation failed.",
-                    "details": {"errors": exc.errors()},
+                    "message": message,
+                    "details": {"errors": errors},
                 }
             },
         )

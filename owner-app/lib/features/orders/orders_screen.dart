@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/visit_badge.dart';
 import '../../core/widgets/state_views.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/order_labels.dart';
@@ -302,11 +303,12 @@ class _OrderSummaryCardState extends ConsumerState<_OrderSummaryCard> {
                 children: [
                   _Pill(label: orderTypeLabel(order.orderType), icon: _orderTypeIcon(order.orderType)),
                   _Pill(label: paymentLabel(order.paymentMethod, order.paymentStatus)),
+                  if (order.visitNumber != null) VisitBadge(visitNumber: order.visitNumber),
                 ],
               ),
               const SizedBox(height: 10),
               Text(
-                '${order.customerName} · ${order.customerPhone}',
+                customerLine(order),
                 style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 4),

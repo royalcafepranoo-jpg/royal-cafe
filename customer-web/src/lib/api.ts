@@ -14,6 +14,7 @@ import type {
   RestaurantConfig,
   SandboxSimulateResponse,
 } from "@/types/api";
+import { accessQuery, type OrderAccess } from "@/lib/guestProfile";
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ?? "http://localhost:8000/api/v1";
@@ -106,10 +107,14 @@ export async function quoteCart(params: {
 export interface CreateOrderPayload {
   orderType: OrderType;
   paymentMethod: PaymentMethod;
+  /** Optional for table (dine-in) orders. */
   customerName: string;
+  /** Optional for table (dine-in) orders. */
   customerPhone: string;
   customerEmail?: string;
   qrToken?: string | null;
+  /** Anonymous id of this browser, for the owner's repeat-visit count. */
+  guestDeviceId?: string;
   deliveryAddress?: {
     address_line1: string;
     address_line2?: string;
@@ -133,10 +138,11 @@ export async function createOrder(payload: CreateOrderPayload): Promise<PublicOr
     body: JSON.stringify({
       order_type: payload.orderType,
       payment_method: payload.paymentMethod,
-      customer_name: payload.customerName,
-      customer_phone: payload.customerPhone,
+      customer_name: payload.customerName || null,
+      customer_phone: payload.customerPhone || null,
       customer_email: payload.customerEmail || null,
       qr_token: payload.qrToken || null,
+      guest_device_id: payload.guestDeviceId || null,
       delivery_address: payload.deliveryAddress ?? null,
       special_instructions: payload.specialInstructions || null,
       items: payload.items.map((item) => ({
@@ -150,8 +156,11 @@ export async function createOrder(payload: CreateOrderPayload): Promise<PublicOr
   });
 }
 
-export async function fetchOrderTracking(orderNumber: string, phone: string): Promise<PublicOrder> {
-  const qs = new URLSearchParams({ phone }).toString();
+export async function fetchOrderTracking(
+  orderNumber: string,
+  access: OrderAccess,
+): Promise<PublicOrder> {
+  const qs = accessQuery(access);
   return requestJson<PublicOrder>(`/public/orders/${encodeURIComponent(orderNumber)}?${qs}`);
 }
 
@@ -173,9 +182,9 @@ export async function checkDeliveryEligibility(
   });
 }
 
-export function buildOrderWebSocketUrl(orderNumber: string, phone: string): string {
+export function buildOrderWebSocketUrl(orderNumber: string, access: OrderAccess): string {
   const wsBase = API_BASE_URL.replace(/^http/i, "ws");
-  const qs = new URLSearchParams({ phone }).toString();
+  const qs = accessQuery(access);
   return `${wsBase}/ws/orders/${encodeURIComponent(orderNumber)}?${qs}`;
 }
 

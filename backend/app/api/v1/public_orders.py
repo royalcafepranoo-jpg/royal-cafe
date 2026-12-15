@@ -67,6 +67,7 @@ def _serialize_order(order: Order, table_number: str | None = None) -> PublicOrd
         status=order.status,
         customer_name=order.customer_name,
         customer_phone=order.customer_phone,
+        tracking_token=order.tracking_token,
         table_number=table_number,
         delivery_address_snapshot=order.delivery_address_snapshot,
         subtotal_paise=order.subtotal_paise,
@@ -308,24 +309,33 @@ def create_public_order(
             },
         )
 
+    customer_phone = payload.customer_phone or ""
+    if payload.customer_name:
+        customer_name = payload.customer_name.strip()
+    elif table is not None:
+        customer_name = f"Guest at {table.table_number}"
+    else:
+        customer_name = "Guest"
+
+    # Table orders without a phone share one "walk-in" customer record.
     customer = db.scalar(
         select(Customer).where(
             Customer.restaurant_id == restaurant.id,
-            Customer.phone == payload.customer_phone,
+            Customer.phone == customer_phone,
             Customer.deleted_at.is_(None),
         )
     )
     if customer is None:
         customer = Customer(
             restaurant_id=restaurant.id,
-            name=payload.customer_name.strip(),
-            phone=payload.customer_phone,
+            name=customer_name if customer_phone else "Walk-in guests",
+            phone=customer_phone,
             email=payload.customer_email.strip().lower() if payload.customer_email else None,
         )
         db.add(customer)
         db.flush()
-    else:
-        customer.name = payload.customer_name.strip()
+    elif customer_phone:
+        customer.name = customer_name
         if payload.customer_email:
             customer.email = payload.customer_email.strip().lower()
 
@@ -345,8 +355,10 @@ def create_public_order(
         delivery_zone_id=matched_zone.id if matched_zone else None,
         order_type=payload.order_type.value,
         status=OrderStatus.PENDING.value,
-        customer_name=payload.customer_name.strip(),
-        customer_phone=payload.customer_phone,
+        customer_name=customer_name,
+        customer_phone=customer_phone,
+        tracking_token=secrets.token_urlsafe(24),
+        guest_device_id=payload.guest_device_id,
         delivery_address_snapshot=delivery_snapshot,
         delivery_point=delivery_point,
         subtotal_paise=computation.subtotal_paise,
@@ -473,19 +485,31 @@ def create_public_order(
 @router.get("/orders/{order_number}", response_model=PublicOrderResponse)
 def track_public_order(
     order_number: str,
-    phone: str = Query(..., min_length=8, max_length=20),
+    phone: str | None = Query(default=None, min_length=8, max_length=20),
+    token: str | None = Query(default=None, min_length=16, max_length=64),
     restaurant: Restaurant = Depends(get_active_restaurant),
     db: Session = Depends(get_db),
 ) -> PublicOrderResponse:
-    """Return live order tracking details verified by order number and customer phone."""
-    normalized_phone = _normalize_phone_query(phone)
+    """Return live order tracking details, verified by the customer's phone or the
+    tracking token their device received when placing the order."""
+    if phone is None and token is None:
+        raise AppError(
+            code="VALIDATION_ERROR",
+            message="Enter the mobile number used for this order.",
+            status_code=status.HTTP_400_BAD_REQUEST,
+        )
+    proof = (
+        Order.tracking_token == token
+        if token is not None
+        else Order.customer_phone == _normalize_phone_query(phone or "")
+    )
     order = db.scalar(
         select(Order)
         .options(selectinload(Order.items), selectinload(Order.status_history))
         .where(
             Order.restaurant_id == restaurant.id,
             Order.order_number == order_number.strip(),
-            Order.customer_phone == normalized_phone,
+            proof,
         )
     )
     if order is None:

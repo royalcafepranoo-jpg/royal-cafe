@@ -176,3 +176,133 @@ def test_order_rejects_unavailable_item_and_missing_delivery_address(
     )
     assert sold_out.status_code == 409
     assert sold_out.json()["error"]["code"] == "MENU_ITEM_UNAVAILABLE"
+
+
+def test_table_order_needs_no_contact_details_and_tracks_by_token(
+    client: TestClient, db_session: Session, seeded_owner: tuple[Restaurant, User]
+) -> None:
+    restaurant, _ = seeded_owner
+    item, _variant, _addon, qr_token = _seed_menu_and_table(db_session, restaurant)
+    line = {"menu_item_id": str(item.id), "quantity": 1}
+
+    # Two table guests with no name or phone: both orders go through.
+    first = client.post(
+        "/api/v1/public/orders",
+        headers={"Idempotency-Key": "table-anon-0001"},
+        json={
+            "order_type": "DINE_IN",
+            "payment_method": "COD",
+            "customer_name": "",
+            "customer_phone": "",
+            "qr_token": qr_token,
+            "items": [line],
+        },
+    )
+    assert first.status_code == 201, first.text
+    body = first.json()
+    assert body["customer_phone"] == ""
+    assert body["customer_name"].startswith("Guest at ")
+    token = body["tracking_token"]
+    assert token and len(token) >= 16
+
+    second = client.post(
+        "/api/v1/public/orders",
+        headers={"Idempotency-Key": "table-anon-0002"},
+        json={
+            "order_type": "DINE_IN",
+            "payment_method": "COD",
+            "customer_name": "Riya",
+            "qr_token": qr_token,
+            "items": [line],
+        },
+    )
+    assert second.status_code == 201, second.text
+    assert second.json()["customer_name"] == "Riya"
+    assert second.json()["tracking_token"] != token
+
+    tracked = client.get(f"/api/v1/public/orders/{body['order_number']}?token={token}")
+    assert tracked.status_code == 200
+    assert tracked.json()["id"] == body["id"]
+
+    wrong = client.get(
+        f"/api/v1/public/orders/{body['order_number']}?token={second.json()['tracking_token']}"
+    )
+    assert wrong.status_code == 404
+    assert client.get(f"/api/v1/public/orders/{body['order_number']}").status_code == 400
+
+
+def test_takeaway_still_requires_name_and_phone(
+    client: TestClient, db_session: Session, seeded_owner: tuple[Restaurant, User]
+) -> None:
+    restaurant, _ = seeded_owner
+    item, _variant, _addon, _qr = _seed_menu_and_table(db_session, restaurant)
+    res = client.post(
+        "/api/v1/public/orders",
+        headers={"Idempotency-Key": "takeaway-no-phone-01"},
+        json={
+            "order_type": "TAKEAWAY",
+            "payment_method": "COD",
+            "customer_name": "Kabir",
+            "items": [{"menu_item_id": str(item.id), "quantity": 1}],
+        },
+    )
+    assert res.status_code == 422
+    assert res.json()["error"]["message"] == "Please enter your 10-digit mobile number."
+
+
+def test_owner_sees_which_visit_each_order_is(
+    client: TestClient, db_session: Session, seeded_owner: tuple[Restaurant, User]
+) -> None:
+    from app.core.security import create_access_token
+
+    restaurant, owner = seeded_owner
+    item, _variant, _addon, qr_token = _seed_menu_and_table(db_session, restaurant)
+    token = create_access_token(owner.id, owner.restaurant_id, owner.role)
+    headers = {"Authorization": f"Bearer {token}"}
+    line = {"menu_item_id": str(item.id), "quantity": 1}
+
+    def place(key: str, **extra: object) -> dict:
+        res = client.post(
+            "/api/v1/public/orders",
+            headers={"Idempotency-Key": key},
+            json={"payment_method": "COD", "items": [line], **extra},
+        )
+        assert res.status_code == 201, res.text
+        return res.json()
+
+    takeaway = {"order_type": "TAKEAWAY", "customer_name": "Meera"}
+    first = place("visit-0001", customer_phone="9811111111", **takeaway)
+    rejected = place("visit-0002", customer_phone="9811111111", **takeaway)
+    third = place(
+        "visit-0003",
+        customer_phone="98111 11111",
+        guest_device_id="device-aaaa-1111",
+        **takeaway,
+    )
+    # Same device later orders at a table without a phone: still recognised.
+    table = place(
+        "visit-0004",
+        order_type="DINE_IN",
+        qr_token=qr_token,
+        guest_device_id="device-aaaa-1111",
+    )
+    stranger = place("visit-0005", order_type="DINE_IN", qr_token=qr_token)
+
+    client.post(
+        f"/api/v1/owner/orders/{rejected['id']}/reject",
+        headers=headers,
+        json={"reason": "Out of stock"},
+    )
+
+    listed = {o["id"]: o for o in client.get("/api/v1/owner/orders", headers=headers).json()}
+    assert listed[first["id"]]["visit_number"] == 1
+    assert listed[third["id"]]["visit_number"] == 2  # the rejected order doesn't count
+    assert listed[table["id"]]["visit_number"] == 3
+    assert listed[stranger["id"]]["visit_number"] is None
+
+    detail = client.get(f"/api/v1/owner/orders/{table['id']}", headers=headers).json()
+    assert detail["visit_number"] == 3
+    # Guests never see it.
+    assert client.get(
+        f"/api/v1/public/orders/{table['order_number']}?token={table['tracking_token']}"
+    ).json()["visit_number"] is None

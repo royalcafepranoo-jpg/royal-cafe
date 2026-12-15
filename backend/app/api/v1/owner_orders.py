@@ -33,6 +33,7 @@ from app.schemas.owner_order import (
     RejectOrderRequest,
     TransitionOrderStatusRequest,
 )
+from app.services.guest_visits import visit_numbers
 from app.services.order_lifecycle import validate_order_transition
 from app.services.payments import get_payment_provider
 from app.services.ws_manager import ws_manager
@@ -68,6 +69,14 @@ def _table_number_map(db: Session, orders: list[Order]) -> dict[UUID, str]:
         )
     ).all()
     return {row[0]: row[1] for row in rows}
+
+
+def _owner_serialize(db: Session, order: Order, table_num: str | None) -> PublicOrderResponse:
+    """Order as the owner sees it, including which visit this is for the guest."""
+    visit = visit_numbers(db, order.restaurant_id, [order]).get(order.id)
+    return _serialize_order(order, table_number=table_num).model_copy(
+        update={"visit_number": visit}
+    )
 
 
 def _emit_order_update(order: Order) -> None:
@@ -108,8 +117,11 @@ def list_owner_orders(
 
     orders = db.scalars(stmt).all()
     tables = _table_number_map(db, list(orders))
+    visits = visit_numbers(db, current_user.restaurant_id, list(orders))
     return [
-        _serialize_order(o, table_number=tables.get(o.table_id) if o.table_id else None)
+        _serialize_order(o, table_number=tables.get(o.table_id) if o.table_id else None).model_copy(
+            update={"visit_number": visits.get(o.id)}
+        )
         for o in orders
     ]
 
@@ -126,7 +138,7 @@ def get_owner_order_detail(
         table_num = db.scalar(
             select(RestaurantTable.table_number).where(RestaurantTable.id == order.table_id)
         )
-    return _serialize_order(order, table_number=table_num)
+    return _owner_serialize(db, order, table_num)
 
 
 @router.post("/{order_id}/accept", response_model=PublicOrderResponse)
@@ -175,7 +187,7 @@ def accept_order(
         if refreshed.table_id
         else None
     )
-    return _serialize_order(refreshed, table_number=table_num)
+    return _owner_serialize(db, refreshed, table_num)
 
 
 @router.post("/{order_id}/reject", response_model=PublicOrderResponse)
@@ -252,7 +264,7 @@ def reject_order(
         if refreshed.table_id
         else None
     )
-    return _serialize_order(refreshed, table_number=table_num)
+    return _owner_serialize(db, refreshed, table_num)
 
 
 @router.post("/{order_id}/status", response_model=PublicOrderResponse)
@@ -314,7 +326,7 @@ def transition_order_status(
         if refreshed.table_id
         else None
     )
-    return _serialize_order(refreshed, table_number=table_num)
+    return _owner_serialize(db, refreshed, table_num)
 
 
 @router.post("/{order_id}/cod-collected", response_model=PublicOrderResponse)
@@ -373,4 +385,4 @@ def mark_cod_collected(
         if refreshed.table_id
         else None
     )
-    return _serialize_order(refreshed, table_number=table_num)
+    return _owner_serialize(db, refreshed, table_num)

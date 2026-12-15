@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/network/dio_client.dart';
 import '../../core/notifications/order_alert_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/visit_badge.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/order_labels.dart';
 import '../../models/owner_models.dart';
@@ -319,10 +320,14 @@ class _IncomingOrderBlockingOverlayState extends ConsumerState<IncomingOrderBloc
                               const SizedBox(height: 10),
                               if (order != null) ...[
                                 Text(
-                                  '${order.customerName} · ${order.customerPhone}',
+                                  customerLine(order),
                                   style: const TextStyle(
                                       fontSize: 15, fontWeight: FontWeight.w600),
                                 ),
+                                if (order.visitNumber != null) ...[
+                                  const SizedBox(height: 6),
+                                  VisitBadge(visitNumber: order.visitNumber),
+                                ],
                                 if (order.orderType == 'DELIVERY') ...[
                                   const SizedBox(height: 4),
                                   Text(

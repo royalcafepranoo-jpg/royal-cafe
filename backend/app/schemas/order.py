@@ -4,7 +4,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.enums import OrderType, PaymentMethod
 
@@ -68,17 +68,29 @@ class CartQuoteResponse(BaseModel):
 class CreateOrderRequest(BaseModel):
     order_type: OrderType
     payment_method: PaymentMethod
-    customer_name: str = Field(min_length=2, max_length=120)
-    customer_phone: str = Field(min_length=8, max_length=20)
+    # Table (dine-in) orders may leave name and phone empty: the table QR
+    # already says where the food goes. Delivery and takeaway need both.
+    customer_name: str | None = Field(default=None, max_length=120)
+    customer_phone: str | None = Field(default=None, max_length=20)
     customer_email: str | None = Field(default=None, max_length=160)
     qr_token: str | None = Field(default=None, max_length=128)
+    guest_device_id: str | None = Field(default=None, min_length=8, max_length=64)
     delivery_address: DeliveryLocationInput | None = None
     special_instructions: str | None = Field(default=None, max_length=1000)
     items: list[CartLineInput] = Field(min_length=1, max_length=50)
 
+    @field_validator("customer_name", "customer_phone", mode="before")
+    @classmethod
+    def blank_to_none(cls, value: object) -> object:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
     @field_validator("customer_phone")
     @classmethod
-    def normalize_phone(cls, value: str) -> str:
+    def normalize_phone(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
         digits = "".join(ch for ch in value if ch.isdigit())
         if len(digits) == 12 and digits.startswith("91"):
             digits = digits[2:]
@@ -87,6 +99,19 @@ class CreateOrderRequest(BaseModel):
         if len(digits) != 10:
             raise ValueError("Enter a valid 10-digit Indian mobile number.")
         return f"+91{digits}"
+
+
+    @model_validator(mode="after")
+    def require_contact_unless_table(self) -> "CreateOrderRequest":
+        if self.order_type == OrderType.DINE_IN:
+            if self.customer_name is not None and len(self.customer_name.strip()) < 2:
+                raise ValueError("Name must be at least 2 characters.")
+            return self
+        if self.customer_name is None or len(self.customer_name.strip()) < 2:
+            raise ValueError("Please enter your name.")
+        if self.customer_phone is None:
+            raise ValueError("Please enter your 10-digit mobile number.")
+        return self
 
 
 class OrderItemResponse(BaseModel):
@@ -122,7 +147,13 @@ class PublicOrderResponse(BaseModel):
     order_type: str
     status: str
     customer_name: str
+    # Empty for table orders placed without a phone number.
     customer_phone: str
+    # Lets the guest's device track the order without a phone number.
+    tracking_token: str | None = None
+    # Owner endpoints only: 1 for a first-time guest, 2 for their second
+    # visit, and so on. None when the guest can't be recognised.
+    visit_number: int | None = None
     table_number: str | None = None
     delivery_address_snapshot: dict[str, Any] | None = None
     subtotal_paise: int

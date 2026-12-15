@@ -40,7 +40,14 @@ class Order(UUIDMixin, TimestampMixin, Base):
     status: Mapped[str] = mapped_column(String(24), default=OrderStatus.PENDING, nullable=False)
 
     customer_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    # Empty string for table orders placed without a phone number.
     customer_phone: Mapped[str] = mapped_column(String(20), nullable=False)
+    # Random secret given to the guest's browser so it can track the order
+    # without a phone number. Null on orders placed before it existed.
+    tracking_token: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # Anonymous id the guest's browser keeps, so the owner can see repeat
+    # visits even for table orders placed without a phone number.
+    guest_device_id: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     delivery_address_snapshot: Mapped[dict[str, Any] | None] = mapped_column(
         JSONType, nullable=True
     )

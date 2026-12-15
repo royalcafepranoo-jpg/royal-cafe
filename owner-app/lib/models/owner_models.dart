@@ -163,6 +163,7 @@ class OwnerOrderModel {
     required this.createdAt,
     required this.items,
     required this.statusHistory,
+    this.visitNumber,
   });
 
   final String id;
@@ -170,7 +171,14 @@ class OwnerOrderModel {
   final String orderType;
   final String status;
   final String customerName;
+  /// Empty for table orders placed without a phone number.
   final String customerPhone;
+
+  bool get hasPhone => customerPhone.trim().isNotEmpty;
+
+  /// Which visit this is for the guest (1 = first time), or null when the
+  /// guest can't be recognised.
+  final int? visitNumber;
   final String? tableNumber;
   final Map<String, dynamic>? deliveryAddressSnapshot;
   final int subtotalPaise;
@@ -209,7 +217,8 @@ class OwnerOrderModel {
       orderType: json['order_type'] as String,
       status: json['status'] as String,
       customerName: json['customer_name'] as String,
-      customerPhone: json['customer_phone'] as String,
+      customerPhone: json['customer_phone'] as String? ?? '',
+      visitNumber: json['visit_number'] as int?,
       tableNumber: json['table_number'] as String?,
       deliveryAddressSnapshot: json['delivery_address_snapshot'] as Map<String, dynamic>?,
       subtotalPaise: json['subtotal_paise'] as int? ?? 0,

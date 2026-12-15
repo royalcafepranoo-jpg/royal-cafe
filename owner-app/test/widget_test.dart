@@ -492,4 +492,90 @@ void main() {
     await tester.pump();
     expect(scale, closeTo(kKitchenTextScale, 0.001));
   });
+
+  testWidgets('Table order without a phone hides the Call button', (tester) async {
+    final base = _sampleOrder();
+    final noPhone = OwnerOrderModel.fromJson({
+      'id': base.id,
+      'order_number': base.orderNumber,
+      'order_type': 'DINE_IN',
+      'status': 'PENDING',
+      'customer_name': 'Guest at Table 4',
+      'customer_phone': '',
+      'table_number': 'Table 4',
+      'payment_method': 'COD',
+      'payment_status': 'COD_PENDING',
+      'created_at': '2026-12-15T11:30:00Z',
+    });
+    expect(customerLine(noPhone), 'Guest at Table 4');
+    final state = OrdersState(
+      orders: [noPhone],
+      dashboard: const DashboardSummary(
+        todayOrdersCount: 1,
+        todaySalesPaise: 0,
+        pendingCount: 1,
+        preparingCount: 0,
+        readyCount: 0,
+        completedCount: 0,
+        cancelledOrRejectedCount: 0,
+      ),
+      isLoading: false,
+      isWsConnected: true,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [ordersControllerProvider.overrideWith(() => _FakeOrdersController(state))],
+        child: MaterialApp(theme: AppTheme.light(), home: OrderDetailScreen(orderId: noPhone.id)),
+      ),
+    );
+    expect(find.text('No phone given (table order)'), findsOneWidget);
+    expect(find.text('Call'), findsNothing);
+  });
+
+  test('Visit labels read naturally', () {
+    expect(visitLabel(null), isNull);
+    expect(visitLabel(1), 'New guest');
+    expect(visitLabel(2), '2nd visit');
+    expect(visitLabel(3), '3rd visit');
+    expect(visitLabel(5), 'Regular · 5th visit');
+    expect(visitLabel(11), 'Regular · 11th visit');
+    expect(visitLabel(22), 'Regular · 22nd visit');
+  });
+
+  testWidgets('Order card shows the guest visit badge', (tester) async {
+    final base = _sampleOrder();
+    final json = {
+      'id': base.id,
+      'order_number': base.orderNumber,
+      'order_type': 'TAKEAWAY',
+      'status': 'PENDING',
+      'customer_name': base.customerName,
+      'customer_phone': base.customerPhone,
+      'payment_method': 'COD',
+      'payment_status': 'COD_PENDING',
+      'created_at': '2026-12-15T11:30:00Z',
+      'visit_number': 7,
+    };
+    final state = OrdersState(
+      orders: [OwnerOrderModel.fromJson(json)],
+      dashboard: const DashboardSummary(
+        todayOrdersCount: 1,
+        todaySalesPaise: 0,
+        pendingCount: 1,
+        preparingCount: 0,
+        readyCount: 0,
+        completedCount: 0,
+        cancelledOrRejectedCount: 0,
+      ),
+      isLoading: false,
+      isWsConnected: true,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [ordersControllerProvider.overrideWith(() => _FakeOrdersController(state))],
+        child: MaterialApp(theme: AppTheme.light(), home: const Scaffold(body: OrdersScreen())),
+      ),
+    );
+    expect(find.text('Regular · 7th visit'), findsOneWidget);
+  });
 }

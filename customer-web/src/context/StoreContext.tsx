@@ -40,6 +40,8 @@ interface StoreContextValue {
   updateQuantity: (key: string, quantity: number) => void;
   removeItem: (key: string) => void;
   clearCart: () => void;
+  /** Puts saved cart lines back in the cart ("Order again"), merging repeats. */
+  addCartLines: (lines: CartItem[]) => void;
   itemCount: number;
   subtotalPaise: number;
 }
@@ -249,6 +251,24 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setItems([]);
   }, []);
 
+  const addCartLines = useCallback((lines: CartItem[]) => {
+    setItems((prev) => {
+      const next = [...prev];
+      for (const line of lines) {
+        const existing = next.findIndex((i) => i.key === line.key);
+        if (existing >= 0) {
+          next[existing] = {
+            ...next[existing],
+            quantity: Math.min(50, next[existing].quantity + line.quantity),
+          };
+        } else {
+          next.push({ ...line });
+        }
+      }
+      return next;
+    });
+  }, []);
+
   const itemCount = useMemo(
     () => items.reduce((total, item) => total + item.quantity, 0),
     [items],
@@ -272,6 +292,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       updateQuantity,
       removeItem,
       clearCart,
+      addCartLines,
       itemCount,
       subtotalPaise,
     }),
@@ -291,6 +312,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       updateQuantity,
       removeItem,
       clearCart,
+      addCartLines,
       itemCount,
       subtotalPaise,
     ],

@@ -156,7 +156,10 @@ export interface PublicOrder {
   order_type: OrderType;
   status: string;
   customer_name: string;
+  /** Empty for table orders placed without a phone. */
   customer_phone: string;
+  /** Lets this device track the order without a phone number. */
+  tracking_token?: string | null;
   table_number: string | null;
   delivery_address_snapshot: Record<string, unknown> | null;
   subtotal_paise: number;

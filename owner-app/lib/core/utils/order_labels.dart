@@ -78,6 +78,33 @@ int? prepMinutesLeft(OwnerOrderModel order, DateTime now) {
   return secondsLeft >= 0 ? (secondsLeft / 60).ceil() : -((-secondsLeft) / 60).ceil();
 }
 
+/// "Aarav · +919876543210", or just the name for table orders placed
+/// without a phone number.
+String customerLine(OwnerOrderModel order) =>
+    order.hasPhone ? '${order.customerName} · ${order.customerPhone}' : order.customerName;
+
+/// Guests on their 5th visit or later are shown as regulars.
+const kRegularFromVisit = 5;
+
+/// "New guest", "2nd visit", "Regular · 7th visit"; null when unknown.
+String? visitLabel(int? visitNumber) {
+  if (visitNumber == null || visitNumber < 1) return null;
+  if (visitNumber == 1) return 'New guest';
+  final nth = '$visitNumber${_ordinalSuffix(visitNumber)} visit';
+  return visitNumber >= kRegularFromVisit ? 'Regular · $nth' : nth;
+}
+
+String _ordinalSuffix(int n) {
+  final lastTwo = n % 100;
+  if (lastTwo >= 11 && lastTwo <= 13) return 'th';
+  return switch (n % 10) {
+    1 => 'st',
+    2 => 'nd',
+    3 => 'rd',
+    _ => 'th',
+  };
+}
+
 String _titleCase(String raw) {
   final words = raw.toLowerCase().split('_').where((w) => w.isNotEmpty);
   final text = words.join(' ');

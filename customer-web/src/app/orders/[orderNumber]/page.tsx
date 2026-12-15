@@ -1,6 +1,6 @@
 "use client";
 
-import { CheckCircle2, Clock, Radio, RefreshCw, XCircle } from "lucide-react";
+import { CheckCircle2, Clock, Radio, RefreshCw, RotateCcw, XCircle } from "lucide-react";
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
@@ -10,6 +10,13 @@ import { OrderStageArt } from "@/components/order/OrderStageArt";
 import { OrderStepper } from "@/components/order/OrderStepper";
 import { buildOrderWebSocketUrl, fetchOrderTracking } from "@/lib/api";
 import { formatINR } from "@/lib/format";
+import { useOrderAgain } from "@/components/order/RecentOrders";
+import {
+  findOrderAccess,
+  loadRecentOrders,
+  type OrderAccess,
+  type RecentOrder,
+} from "@/lib/guestProfile";
 import {
   getLifecycleSteps,
   getOrderStage,
@@ -73,7 +80,7 @@ function OrderTrackingContent() {
   const searchParams = useSearchParams();
   const orderNumber = decodeURIComponent(params.orderNumber);
 
-  const [phone, setPhone] = useState<string>("");
+  const [access, setAccess] = useState<OrderAccess | null>(null);
   const [phoneInput, setPhoneInput] = useState<string>("");
   const [order, setOrder] = useState<PublicOrder | null>(null);
   const [loading, setLoading] = useState(true);
@@ -101,48 +108,63 @@ function OrderTrackingContent() {
     setCelebrate(true);
   }, [orderNumber, searchParams]);
   const endCelebration = useCallback(() => setCelebrate(false), []);
+  const orderAgain = useOrderAgain();
+  const [recentOrders, setRecentOrders] = useState<RecentOrder[]>([]);
+  useEffect(() => setRecentOrders(loadRecentOrders()), []);
 
+  // Find proof that this order is ours: the link, this session, or what this
+  // device remembered from placing it. Only ask for the phone as a last resort.
   useEffect(() => {
+    const queryToken = searchParams.get("token");
+    if (queryToken) {
+      setAccess({ token: queryToken });
+      return;
+    }
     const queryPhone = searchParams.get("phone");
     if (queryPhone) {
-      setPhone(queryPhone);
+      setAccess({ phone: queryPhone });
       setPhoneInput(queryPhone);
+      return;
+    }
+    const remembered = findOrderAccess(orderNumber);
+    if (remembered) {
+      setAccess(remembered);
       return;
     }
     try {
       const saved = sessionStorage.getItem(`order_phone_${orderNumber}`);
       if (saved) {
-        setPhone(saved);
+        setAccess({ phone: saved });
         setPhoneInput(saved);
-      } else {
-        setLoading(false);
+        return;
       }
     } catch {
-      setLoading(false);
+      // fall through to asking
     }
+    setLoading(false);
   }, [orderNumber, searchParams]);
 
   const loadOrder = useCallback(async () => {
-    if (!phone) return;
+    if (!access) return;
     setError(null);
     try {
-      const res = await fetchOrderTracking(orderNumber, phone);
+      const res = await fetchOrderTracking(orderNumber, access);
       setOrder(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not load order status.");
     } finally {
       setLoading(false);
     }
-  }, [orderNumber, phone]);
+  }, [orderNumber, access]);
 
   useEffect(() => {
-    if (!phone) return;
+    if (!access) return;
     setLoading(true);
     void loadOrder();
 
     let ws: WebSocket | null = null;
     try {
-      ws = new WebSocket(buildOrderWebSocketUrl(orderNumber, phone));
+      ws = new WebSocket(buildOrderWebSocketUrl(orderNumber, access));
       ws.onopen = () => setWsLive(true);
       ws.onclose = () => setWsLive(false);
       ws.onerror = () => setWsLive(false);
@@ -167,9 +189,9 @@ function OrderTrackingContent() {
         ws.close();
       }
     };
-  }, [orderNumber, phone, loadOrder]);
+  }, [orderNumber, access, loadOrder]);
 
-  if (!phone) {
+  if (!access) {
     return (
       <div className="mx-auto max-w-md space-y-4 px-4 py-12">
         <h1 className="font-display text-2xl font-bold text-brand-ink">Verify Mobile Number</h1>
@@ -179,7 +201,7 @@ function OrderTrackingContent() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            setPhone(phoneInput.trim());
+            setAccess({ phone: phoneInput.trim() });
           }}
           className="space-y-3 rounded-xl border border-brand-border bg-white p-5"
         >
@@ -232,6 +254,7 @@ function OrderTrackingContent() {
   const stage = getOrderStage(order.status);
   const copy = stageCopy(stage, order.order_type);
   const countdown = getPrepCountdown(order, now);
+  const recent = recentOrders.find((o) => o.orderNumber === order.order_number);
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6">
@@ -266,6 +289,17 @@ function OrderTrackingContent() {
               />
             </div>
           </div>
+        )}
+
+        {(stage === "done" || stage === "failed") && recent && recent.lines.length > 0 && (
+          <button
+            type="button"
+            onClick={() => orderAgain(recent)}
+            className="mt-4 inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-full bg-brand-accent px-6 text-sm font-semibold text-white hover:bg-brand-accent-hover"
+          >
+            <RotateCcw className="h-4 w-4" aria-hidden="true" />
+            Order again
+          </button>
         )}
 
         {!isTerminalNegative && currentIdx >= 0 && (
