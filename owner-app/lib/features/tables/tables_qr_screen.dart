@@ -7,6 +7,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../../core/network/dio_client.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/state_views.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/management_models.dart';
 
@@ -120,6 +121,15 @@ class _TablesQrScreenState extends ConsumerState<TablesQrScreen> {
   }
 
   Future<void> _rotateQr(OwnerTableModel table) async {
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Make a new QR for ${table.tableNumber}?',
+      message: 'The QR code printed on this table will stop working right away. '
+          'You will need to print and place the new one.',
+      confirmLabel: 'Make New QR',
+      destructive: true,
+    );
+    if (!confirmed) return;
     try {
       await ref.read(dioProvider).post('/owner/tables/${table.id}/rotate-qr');
       await _loadTables();
@@ -202,9 +212,9 @@ class _TablesQrScreenState extends ConsumerState<TablesQrScreen> {
         label: const Text('New Table'),
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const SkeletonList(itemCount: 5, itemHeight: 118)
           : _error != null
-              ? Center(child: Text(_error!))
+              ? ErrorView(message: _error!, onRetry: _loadTables)
               : RefreshIndicator(
                   onRefresh: _loadTables,
                   child: ListView.separated(

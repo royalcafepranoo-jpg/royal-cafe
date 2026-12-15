@@ -153,6 +153,15 @@ def trigger_retry_pending_notifications(
 def get_sales_report(
     days: int = Query(default=30, ge=1, le=365),
     months: int = Query(default=12, ge=1, le=36),
+    range_days: int | None = Query(
+        default=None,
+        ge=1,
+        le=3650,
+        description=(
+            "Limit the whole report (totals, payments, channels, best sellers) to the "
+            "last N days. Daily sales then also cover the same N days. Omit for all time."
+        ),
+    ),
     current_user: User = Depends(require_roles(UserRole.OWNER, UserRole.MANAGER)),
     db: Session = Depends(get_db),
 ) -> SalesReportResponse:
@@ -165,6 +174,9 @@ def get_sales_report(
     ).all()
 
     now_utc = datetime.now(UTC)
+    range_cutoff = now_utc - timedelta(days=range_days) if range_days is not None else None
+    if range_days is not None:
+        days = range_days
     daily_cutoff = now_utc - timedelta(days=days)
     monthly_cutoff = now_utc - timedelta(days=months * 31)
 
@@ -191,6 +203,9 @@ def get_sales_report(
         created = order.created_at
         if created.tzinfo is None:
             created = created.replace(tzinfo=UTC)
+
+        if range_cutoff is not None and created < range_cutoff:
+            continue
 
         if order.payment_method == PaymentMethod.ONLINE.value:
             if order.payment_status == OrderPaymentStatus.PAID.value:

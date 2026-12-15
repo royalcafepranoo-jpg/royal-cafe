@@ -5,8 +5,17 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 
+import { OrderCelebration } from "@/components/order/OrderCelebration";
+import { OrderStageArt } from "@/components/order/OrderStageArt";
+import { OrderStepper } from "@/components/order/OrderStepper";
 import { buildOrderWebSocketUrl, fetchOrderTracking } from "@/lib/api";
 import { formatINR } from "@/lib/format";
+import {
+  getLifecycleSteps,
+  getOrderStage,
+  getPrepCountdown,
+  type OrderStage,
+} from "@/lib/orderProgress";
 import type { OrderType, PublicOrder } from "@/types/api";
 
 const STATUS_LABELS: Record<string, string> = {
@@ -22,14 +31,41 @@ const STATUS_LABELS: Record<string, string> = {
   CANCELLED: "Cancelled",
 };
 
-function getLifecycleSteps(orderType: OrderType): string[] {
-  if (orderType === "DELIVERY") {
-    return ["PENDING", "ACCEPTED", "PREPARING", "READY", "OUT_FOR_DELIVERY", "DELIVERED"];
+/** Short labels so six steps fit side by side on a phone. */
+const STEP_LABELS: Record<string, string> = {
+  PENDING: "Placed",
+  ACCEPTED: "Accepted",
+  PREPARING: "Cooking",
+  READY: "Ready",
+  OUT_FOR_DELIVERY: "On the way",
+  DELIVERED: "Delivered",
+  COLLECTED: "Collected",
+  SERVED: "Served",
+};
+
+/** Friendly headline and line under it for each stage. */
+function stageCopy(stage: OrderStage, orderType: OrderType): { title: string; body: string } {
+  switch (stage) {
+    case "waiting":
+      return {
+        title: "Waiting for the restaurant",
+        body: "We've sent your order to the kitchen. They usually confirm within a few minutes.",
+      };
+    case "cooking":
+      return { title: "Your food is being prepared", body: "The kitchen is cooking your order." };
+    case "ready":
+      return orderType === "DELIVERY"
+        ? { title: "Ready and packed", body: "Your order is waiting for a rider." }
+        : orderType === "TAKEAWAY"
+          ? { title: "Ready for pickup", body: "Come collect your order at the counter." }
+          : { title: "Ready to serve", body: "Your food is on its way to your table." };
+    case "on_the_way":
+      return { title: "On the way", body: "Your rider has picked up the order." };
+    case "done":
+      return { title: "Enjoy your meal!", body: "Thanks for ordering with us." };
+    default:
+      return { title: "Order not completed", body: "This order was not accepted." };
   }
-  if (orderType === "TAKEAWAY") {
-    return ["PENDING", "ACCEPTED", "PREPARING", "READY", "COLLECTED"];
-  }
-  return ["PENDING", "ACCEPTED", "PREPARING", "READY", "SERVED"];
 }
 
 function OrderTrackingContent() {
@@ -43,6 +79,28 @@ function OrderTrackingContent() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [wsLive, setWsLive] = useState(false);
+  const [now, setNow] = useState(() => new Date());
+  const [celebrate, setCelebrate] = useState(false);
+
+  // Keeps the "minutes left" countdown moving between server updates.
+  useEffect(() => {
+    const t = setInterval(() => setNow(new Date()), 15000);
+    return () => clearInterval(t);
+  }, []);
+
+  // Celebrate once, right after checkout (not on every refresh).
+  useEffect(() => {
+    if (searchParams.get("placed") !== "1") return;
+    try {
+      const key = `order_celebrated_${orderNumber}`;
+      if (sessionStorage.getItem(key)) return;
+      sessionStorage.setItem(key, "1");
+    } catch {
+      // Without storage we still celebrate once per page load.
+    }
+    setCelebrate(true);
+  }, [orderNumber, searchParams]);
+  const endCelebration = useCallback(() => setCelebrate(false), []);
 
   useEffect(() => {
     const queryPhone = searchParams.get("phone");
@@ -171,9 +229,52 @@ function OrderTrackingContent() {
   const isTerminalNegative = order.status === "REJECTED" || order.status === "CANCELLED";
   const steps = getLifecycleSteps(order.order_type);
   const currentIdx = steps.indexOf(order.status);
+  const stage = getOrderStage(order.status);
+  const copy = stageCopy(stage, order.order_type);
+  const countdown = getPrepCountdown(order, now);
 
   return (
     <div className="mx-auto max-w-3xl space-y-6 px-4 py-6 sm:px-6">
+      {celebrate && <OrderCelebration orderNumber={order.order_number} onDone={endCelebration} />}
+
+      <section
+        className="rounded-2xl border border-brand-border bg-white p-6 text-center shadow-soft"
+        aria-live="polite"
+      >
+        <OrderStageArt key={stage} stage={stage} />
+        <h2 className="mt-3 font-display text-xl font-bold text-brand-ink">{copy.title}</h2>
+        <p className="mx-auto mt-1 max-w-sm text-sm text-brand-muted">{copy.body}</p>
+
+        {countdown && (
+          <div className="mx-auto mt-4 max-w-xs">
+            <p className="text-sm font-semibold text-brand-accent">
+              {countdown.overdue
+                ? "Almost ready, just finishing up"
+                : `About ${countdown.minutesLeft} min left`}
+            </p>
+            <div
+              className="mt-2 h-2 overflow-hidden rounded-full bg-brand-border"
+              role="progressbar"
+              aria-label="Preparation progress"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(countdown.progress * 100)}
+            >
+              <div
+                className="h-full rounded-full bg-brand-accent transition-[width] duration-1000 ease-out"
+                style={{ width: `${Math.max(4, countdown.progress * 100)}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {!isTerminalNegative && currentIdx >= 0 && (
+          <div className="mt-6 border-t border-brand-border pt-5">
+            <OrderStepper steps={steps} currentIndex={currentIdx} labels={STEP_LABELS} />
+          </div>
+        )}
+      </section>
+
       <div className="flex flex-wrap items-start justify-between gap-4 rounded-2xl border border-brand-border bg-white p-6">
         <div className="space-y-1">
           <div className="flex items-center gap-2">
@@ -225,33 +326,6 @@ function OrderTrackingContent() {
           </button>
         </div>
       </div>
-
-      {!isTerminalNegative && (
-        <section className="rounded-2xl border border-brand-border bg-white p-6">
-          <h2 className="font-display text-base font-semibold text-brand-ink">Order Progress</h2>
-          <ol className="mt-4 space-y-3">
-            {steps.map((step, index) => {
-              const reached = currentIdx >= index;
-              return (
-                <li key={step} className="flex items-center gap-3 text-sm">
-                  <span
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                      reached
-                        ? "bg-brand-accent text-white"
-                        : "border border-brand-border bg-brand-surface text-brand-muted"
-                    }`}
-                  >
-                    {index + 1}
-                  </span>
-                  <span className={reached ? "font-semibold text-brand-ink" : "text-brand-muted"}>
-                    {STATUS_LABELS[step] ?? step}
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
-        </section>
-      )}
 
       <section className="space-y-4 rounded-2xl border border-brand-border bg-white p-6">
         <div className="flex items-center justify-between">

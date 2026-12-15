@@ -1,17 +1,22 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
 import 'package:resturant/core/notifications/order_alert_service.dart';
+import 'package:resturant/core/settings/kitchen_mode.dart';
 import 'package:resturant/core/storage/token_storage.dart';
 import 'package:resturant/core/theme/app_theme.dart';
 import 'package:resturant/core/utils/formatters.dart';
+import 'package:resturant/core/utils/order_labels.dart';
 import 'package:resturant/features/auth/login_screen.dart';
 import 'package:resturant/features/dashboard/dashboard_screen.dart';
 import 'package:resturant/features/orders/incoming_order_screen.dart';
 import 'package:resturant/features/orders/order_detail_screen.dart';
 import 'package:resturant/features/orders/orders_controller.dart';
 import 'package:resturant/features/orders/orders_screen.dart';
+import 'package:resturant/features/orders/reject_order_dialog.dart';
 import 'package:resturant/models/management_models.dart';
 import 'package:resturant/models/owner_models.dart';
 
@@ -173,6 +178,10 @@ void main() {
     );
 
     expect(find.text('ORD-20261207-0001-ABCD'), findsOneWidget);
+    expect(find.text('New (1)'), findsOneWidget);
+    expect(find.text('Preparing (0)'), findsOneWidget);
+    expect(find.text('Cash · not collected yet'), findsOneWidget);
+    expect(find.text('Review & Accept'), findsOneWidget);
     await tester.tap(find.text('ORD-20261207-0001-ABCD'));
     await tester.pumpAndSettle();
 
@@ -300,5 +309,187 @@ void main() {
     await tester.tap(find.text('Silence Ring & Review Later'));
     await tester.pump();
     expect(container.read(incomingOrderAlertQueueProvider), isEmpty);
+  });
+
+  test('Order labels turn backend codes into readable text', () {
+    expect(orderStatusLabel('OUT_FOR_DELIVERY'), 'Out for delivery');
+    expect(orderTypeLabel('DINE_IN'), 'Dine-in');
+    expect(paymentLabel('COD', 'COD_PENDING'), 'Cash · not collected yet');
+    expect(paymentLabel('ONLINE', 'PAID'), 'Paid online');
+    expect(orderStatusLabel('SOMETHING_NEW'), 'Something new');
+  });
+
+  test('timeAgo and prepMinutesLeft count from the right moment', () {
+    final now = DateTime.utc(2026, 12, 15, 12, 0);
+    expect(timeAgo(now.subtract(const Duration(seconds: 20)), now), 'Just now');
+    expect(timeAgo(now.subtract(const Duration(minutes: 4)), now), '4 min ago');
+    expect(timeAgo(now.subtract(const Duration(minutes: 72)), now), '1 hr 12 min ago');
+
+    final base = _sampleOrder();
+    final cooking = OwnerOrderModel.fromJson({
+      'id': base.id,
+      'order_number': base.orderNumber,
+      'order_type': 'TAKEAWAY',
+      'status': 'PREPARING',
+      'customer_name': base.customerName,
+      'customer_phone': base.customerPhone,
+      'payment_method': 'ONLINE',
+      'payment_status': 'PAID',
+      'estimated_prep_minutes': 20,
+      'created_at': '2026-12-15T11:30:00Z',
+      'status_history': [
+        {
+          'id': 'h1',
+          'from_status': 'PENDING',
+          'to_status': 'ACCEPTED',
+          'note': null,
+          'created_at': '2026-12-15T11:45:00Z',
+        },
+      ],
+    });
+    // Accepted 11:45 with 20 min prep, so due 12:05.
+    expect(prepMinutesLeft(cooking, now), 5);
+    expect(prepMinutesLeft(cooking, now.add(const Duration(minutes: 8))), -3);
+    expect(prepMinutesLeft(base, now), isNull);
+  });
+
+  testWidgets('Reject dialog explains a too-short reason and accepts a preset', (tester) async {
+    String? result = 'untouched';
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.light(),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () async {
+                result = await showRejectOrderDialog(context, isPrepaid: true);
+              },
+              child: const Text('open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('prepaid'), findsOneWidget);
+    await tester.tap(find.text('Confirm Reject'));
+    await tester.pump();
+    expect(find.text('Pick a reason above or type at least 3 characters'), findsOneWidget);
+
+    await tester.tap(find.text('Kitchen too busy'));
+    await tester.pump();
+    await tester.tap(find.text('Confirm Reject'));
+    await tester.pumpAndSettle();
+    expect(result, 'Kitchen too busy');
+  });
+
+  testWidgets('Order detail shows the status timeline', (tester) async {
+    final base = _sampleOrder();
+    final withHistory = OwnerOrderModel.fromJson({
+      'id': base.id,
+      'order_number': base.orderNumber,
+      'order_type': 'TAKEAWAY',
+      'status': 'ACCEPTED',
+      'customer_name': base.customerName,
+      'customer_phone': base.customerPhone,
+      'payment_method': 'ONLINE',
+      'payment_status': 'PAID',
+      'estimated_prep_minutes': 15,
+      'created_at': '2026-12-15T11:30:00Z',
+      'status_history': [
+        {'id': 'h0', 'from_status': null, 'to_status': 'PENDING', 'note': null,
+         'created_at': '2026-12-15T11:30:00Z'},
+        {'id': 'h1', 'from_status': 'PENDING', 'to_status': 'ACCEPTED', 'note': 'Prep 15 min',
+         'created_at': '2026-12-15T11:32:00Z'},
+      ],
+    });
+    final state = OrdersState(
+      orders: [withHistory],
+      dashboard: const DashboardSummary(
+        todayOrdersCount: 1,
+        todaySalesPaise: 0,
+        pendingCount: 0,
+        preparingCount: 1,
+        readyCount: 0,
+        completedCount: 0,
+        cancelledOrRejectedCount: 0,
+      ),
+      isLoading: false,
+      isWsConnected: true,
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          ordersControllerProvider.overrideWith(() => _FakeOrdersController(state)),
+        ],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: OrderDetailScreen(orderId: withHistory.id),
+        ),
+      ),
+    );
+
+    expect(find.text('Timeline'), findsOneWidget);
+    expect(find.text('Order placed'), findsOneWidget);
+    expect(find.text('Prep 15 min'), findsOneWidget);
+    expect(find.text('Paid online'), findsOneWidget);
+  });
+
+  testWidgets('Tablet orders list reports the tapped order instead of navigating', (tester) async {
+    final sample = _sampleOrder();
+    final state = OrdersState(
+      orders: [sample],
+      dashboard: const DashboardSummary(
+        todayOrdersCount: 1,
+        todaySalesPaise: 0,
+        pendingCount: 1,
+        preparingCount: 0,
+        readyCount: 0,
+        completedCount: 0,
+        cancelledOrRejectedCount: 0,
+      ),
+      isLoading: false,
+      isWsConnected: true,
+    );
+    String? opened;
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [ordersControllerProvider.overrideWith(() => _FakeOrdersController(state))],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: Scaffold(
+            body: OrdersScreen(onOpenOrder: (id) => opened = id, selectedOrderId: sample.id),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text(sample.orderNumber));
+    await tester.pumpAndSettle();
+    expect(opened, sample.id);
+    expect(find.byType(OrderDetailScreen), findsNothing);
+  });
+
+  testWidgets('Kitchen mode makes text bigger', (tester) async {
+    late double scale;
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          builder: (context, child) => KitchenModeScaler(child: child!),
+          home: Builder(builder: (context) {
+            scale = MediaQuery.textScalerOf(context).scale(10) / 10;
+            return const SizedBox();
+          }),
+        ),
+      ),
+    );
+    expect(scale, 1.0);
+    unawaited(container.read(kitchenModeProvider.notifier).set(true, persist: false));
+    await tester.pump();
+    expect(scale, closeTo(kKitchenTextScale, 0.001));
   });
 }

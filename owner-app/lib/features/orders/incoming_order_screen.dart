@@ -1,14 +1,17 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/network/dio_client.dart';
 import '../../core/notifications/order_alert_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/order_labels.dart';
 import '../../models/owner_models.dart';
 import 'orders_controller.dart';
+import 'reject_order_dialog.dart';
 
 /// Full-screen blocking incoming order dialog that rings continuously until
 /// the owner accepts, rejects, or explicitly silences the alert.
@@ -121,6 +124,7 @@ class _IncomingOrderBlockingOverlayState extends ConsumerState<IncomingOrderBloc
         await ref
             .read(ordersControllerProvider.notifier)
             .acceptOrder(meta.orderId, _selectedPrepMinutes);
+        HapticFeedback.mediumImpact();
       }
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -146,68 +150,11 @@ class _IncomingOrderBlockingOverlayState extends ConsumerState<IncomingOrderBloc
   }
 
   Future<void> _rejectOrder(IncomingOrderAlertMeta meta, OwnerOrderModel? order) async {
-    final reasonController = TextEditingController();
-    final isPrepaid = order?.paymentStatus == 'PAID';
-
-    final reason = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Reject Incoming Order'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (isPrepaid) ...[
-              const Text(
-                'Note: This order is prepaid. Rejecting it automatically triggers a refund.',
-                style: TextStyle(fontSize: 12, color: AppColors.danger, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 10),
-            ],
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                'Item out of stock',
-                'Kitchen too busy',
-                'Closing soon',
-                'Delivery unavailable',
-              ]
-                  .map(
-                    (preset) => ActionChip(
-                      label: Text(preset),
-                      onPressed: () => reasonController.text = preset,
-                    ),
-                  )
-                  .toList(),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: reasonController,
-              maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Rejection Reason *',
-                hintText: 'Tap a quick reason above or type custom reason',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Back')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
-            onPressed: () {
-              final text = reasonController.text.trim();
-              if (text.length >= 3) {
-                Navigator.pop(ctx, text);
-              }
-            },
-            child: const Text('Confirm Reject'),
-          ),
-        ],
-      ),
+    final reason = await showRejectOrderDialog(
+      context,
+      isPrepaid: order?.paymentStatus == 'PAID',
+      title: 'Reject Incoming Order',
     );
-    reasonController.dispose();
 
     if (reason == null) return;
     setState(() => _busy = true);
@@ -216,6 +163,7 @@ class _IncomingOrderBlockingOverlayState extends ConsumerState<IncomingOrderBloc
         await ref.read(orderAlertServiceProvider).dismissOrderAlert(meta.orderId);
       } else {
         await ref.read(ordersControllerProvider.notifier).rejectOrder(meta.orderId, reason);
+        HapticFeedback.heavyImpact();
       }
     } catch (e) {
       if (mounted) {
@@ -395,7 +343,7 @@ class _IncomingOrderBlockingOverlayState extends ConsumerState<IncomingOrderBloc
                                     ),
                                     const SizedBox(width: 12),
                                     Chip(
-                                      label: Text('${order.paymentMethod} · ${order.paymentStatus}'),
+                                      label: Text(paymentLabel(order.paymentMethod, order.paymentStatus)),
                                       visualDensity: VisualDensity.compact,
                                     ),
                                   ],

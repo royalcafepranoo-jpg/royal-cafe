@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/notifications/order_alert_service.dart';
+import '../../core/settings/kitchen_mode.dart';
 import '../../core/theme/app_theme.dart';
 import '../auth/auth_controller.dart';
 import '../dashboard/dashboard_screen.dart';
@@ -9,9 +10,11 @@ import '../delivery/delivery_zones_screen.dart';
 import '../menu/menu_management_screen.dart';
 import '../orders/incoming_order_screen.dart';
 import '../orders/orders_controller.dart';
+import '../orders/order_detail_screen.dart';
 import '../orders/orders_screen.dart';
 import '../reports/reports_screen.dart';
 import '../tables/tables_qr_screen.dart';
+import 'store_status_card.dart';
 
 class OwnerShell extends ConsumerStatefulWidget {
   const OwnerShell({super.key});
@@ -25,6 +28,7 @@ class _OwnerShellState extends ConsumerState<OwnerShell> with WidgetsBindingObse
   int _ordersFilterIndex = 0;
   bool _canFullScreenIntent = true;
   bool _ignoringBattery = true;
+  String? _wideSelectedOrderId;
 
   @override
   void initState() {
@@ -79,6 +83,9 @@ class _OwnerShellState extends ConsumerState<OwnerShell> with WidgetsBindingObse
     final incomingAlerts = ref.watch(incomingOrderAlertQueueProvider);
     final user = ref.watch(authControllerProvider).valueOrNull;
     final pendingCount = ordersState.dashboard.pendingCount;
+    final kitchenMode = ref.watch(kitchenModeProvider);
+    // Tablets and landscape: side rail, and orders list beside the open order.
+    final isWide = MediaQuery.sizeOf(context).width >= 840;
 
     final title = switch (_tabIndex) {
       0 => 'Dashboard',
@@ -86,52 +93,7 @@ class _OwnerShellState extends ConsumerState<OwnerShell> with WidgetsBindingObse
       _ => 'Manage',
     };
 
-    final shellScaffold = Scaffold(
-      appBar: AppBar(
-        titleSpacing: 12,
-        title: Row(
-          children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                border: Border.all(color: AppColors.gold, width: 1.5),
-              ),
-              clipBehavior: Clip.antiAlias,
-              child: Image.asset('assets/images/royal_logo.jpg', fit: BoxFit.cover),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Text(
-                    'ROYAL CAFE AND RESTAURANT',
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w800,
-                      letterSpacing: 1.4,
-                      color: AppColors.accent,
-                    ),
-                  ),
-                  Text(title, overflow: TextOverflow.ellipsis),
-                ],
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          IconButton(
-            tooltip: 'Sync Orders',
-            onPressed: () => ref.read(ordersControllerProvider.notifier).refreshAll(),
-            icon: const Icon(Icons.refresh),
-          ),
-        ],
-      ),
-      body: IndexedStack(
+    final Widget tabBody = IndexedStack(
         index: _tabIndex,
         children: [
           DashboardScreen(
@@ -142,7 +104,35 @@ class _OwnerShellState extends ConsumerState<OwnerShell> with WidgetsBindingObse
               });
             },
           ),
-          OrdersScreen(initialFilterIndex: _ordersFilterIndex),
+          if (isWide)
+            Row(
+              children: [
+                SizedBox(
+                  width: 420,
+                  child: OrdersScreen(
+                    initialFilterIndex: _ordersFilterIndex,
+                    selectedOrderId: _wideSelectedOrderId,
+                    onOpenOrder: (id) => setState(() => _wideSelectedOrderId = id),
+                  ),
+                ),
+                const VerticalDivider(width: 1),
+                Expanded(
+                  child: _wideSelectedOrderId == null
+                      ? const Center(
+                          child: Text(
+                            'Select an order to see it here',
+                            style: TextStyle(color: AppColors.muted),
+                          ),
+                        )
+                      : OrderDetailScreen(
+                          key: ValueKey(_wideSelectedOrderId),
+                          orderId: _wideSelectedOrderId!,
+                        ),
+                ),
+              ],
+            )
+          else
+            OrdersScreen(initialFilterIndex: _ordersFilterIndex),
           ListView(
             padding: const EdgeInsets.all(16),
             children: [
@@ -157,6 +147,18 @@ class _OwnerShellState extends ConsumerState<OwnerShell> with WidgetsBindingObse
                     subtitle: Text('${user.email} · ${user.role}'),
                   ),
                 ),
+              const SizedBox(height: 16),
+              const StoreStatusCard(),
+              const SizedBox(height: 16),
+              Card(
+                child: SwitchListTile(
+                  secondary: const Icon(Icons.soup_kitchen_outlined),
+                  title: const Text('Kitchen mode', style: TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: const Text('Bigger text, and the screen stays on during service'),
+                  value: kitchenMode,
+                  onChanged: (v) => ref.read(kitchenModeProvider.notifier).set(v),
+                ),
+              ),
               const SizedBox(height: 16),
               Card(
                 child: Column(
@@ -291,8 +293,95 @@ class _OwnerShellState extends ConsumerState<OwnerShell> with WidgetsBindingObse
             ],
           ),
         ],
+      );
+
+    final shellScaffold = Scaffold(
+      appBar: AppBar(
+        titleSpacing: 12,
+        title: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                border: Border.all(color: AppColors.gold, width: 1.5),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: Image.asset('assets/images/royal_logo.jpg', fit: BoxFit.cover),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text(
+                    'ROYAL CAFE AND RESTAURANT',
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 1.4,
+                      color: AppColors.accent,
+                    ),
+                  ),
+                  Text(title, overflow: TextOverflow.ellipsis),
+                ],
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          IconButton(
+            tooltip: 'Sync Orders',
+            onPressed: () => ref.read(ordersControllerProvider.notifier).refreshAll(),
+            icon: const Icon(Icons.refresh),
+          ),
+        ],
       ),
-      bottomNavigationBar: NavigationBar(
+      body: isWide
+          ? Row(
+              children: [
+                NavigationRail(
+                  selectedIndex: _tabIndex,
+                  onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
+                  labelType: NavigationRailLabelType.all,
+                  backgroundColor: Colors.white,
+                  indicatorColor: AppColors.goldSoft,
+                  selectedIconTheme: const IconThemeData(color: AppColors.accent),
+                  destinations: [
+                    const NavigationRailDestination(
+                      icon: Icon(Icons.dashboard_outlined),
+                      selectedIcon: Icon(Icons.dashboard),
+                      label: Text('Dashboard'),
+                    ),
+                    NavigationRailDestination(
+                      icon: Badge(
+                        isLabelVisible: pendingCount > 0,
+                        label: Text('$pendingCount'),
+                        child: const Icon(Icons.receipt_long_outlined),
+                      ),
+                      selectedIcon: Badge(
+                        isLabelVisible: pendingCount > 0,
+                        label: Text('$pendingCount'),
+                        child: const Icon(Icons.receipt_long),
+                      ),
+                      label: const Text('Orders'),
+                    ),
+                    const NavigationRailDestination(
+                      icon: Icon(Icons.tune_outlined),
+                      selectedIcon: Icon(Icons.tune),
+                      label: Text('Manage'),
+                    ),
+                  ],
+                ),
+                const VerticalDivider(width: 1),
+                Expanded(child: tabBody),
+              ],
+            )
+          : tabBody,
+      bottomNavigationBar: isWide ? null : NavigationBar(
         selectedIndex: _tabIndex,
         onDestinationSelected: (idx) => setState(() => _tabIndex = idx),
         destinations: [

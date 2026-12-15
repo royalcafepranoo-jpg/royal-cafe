@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/notifications/order_alert_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
 import '../orders/orders_controller.dart';
@@ -44,18 +43,6 @@ class DashboardScreen extends ConsumerWidget {
                         : 'Polling active (reconnecting live stream...)',
                     style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
                   ),
-                ),
-                TextButton.icon(
-                  onPressed: () {
-                    ref.read(orderAlertServiceProvider).triggerNewOrderAlert(
-                          orderId: 'test-alert',
-                          title: 'Test Order Alert',
-                          body: 'Sound and vibration alert check succeeded.',
-                          forceReplay: true,
-                        );
-                  },
-                  icon: const Icon(Icons.notifications_active_outlined, size: 16),
-                  label: const Text('Test Alert', style: TextStyle(fontSize: 12)),
                 ),
               ],
             ),

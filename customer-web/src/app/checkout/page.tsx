@@ -193,7 +193,7 @@ export default function CheckoutPage() {
       router.push(
         `/orders/${encodeURIComponent(created.order_number)}?phone=${encodeURIComponent(
           customerPhone.trim(),
-        )}`,
+        )}&placed=1`,
       );
     } catch (err) {
       if (err instanceof ApiError) {
@@ -561,7 +561,7 @@ export default function CheckoutPage() {
             router.push(
               `/orders/${encodeURIComponent(orderNum)}?phone=${encodeURIComponent(
                 customerPhone.trim(),
-              )}`,
+              )}&placed=1`,
             );
           }
         }}

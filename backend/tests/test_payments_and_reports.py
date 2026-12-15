@@ -1,6 +1,7 @@
 """Phase 5 security, payment gateway, COD collection, and sales report tests."""
 
 import json
+from datetime import timedelta
 from uuid import UUID
 
 from fastapi.testclient import TestClient
@@ -10,6 +11,7 @@ from sqlalchemy.orm import Session
 from app.core.security import create_access_token
 from app.models.enums import OrderPaymentStatus, OrderStatus, PaymentTransactionStatus
 from app.models.menu import Category, MenuItem
+from app.models.order import Order
 from app.models.payment import Payment
 from app.models.restaurant import Restaurant
 from app.models.user import User
@@ -264,3 +266,19 @@ def test_cod_collection_and_sales_reports_and_security_guards(
     assert report["payment_breakdown"]["online_paid_paise"] == 15000
     assert report["best_selling_items"][0]["item_name"] == "Masala Chai"
     assert report["best_selling_items"][0]["quantity_sold"] == 5
+
+    # A range filter keeps recent orders and drops older ones from every total.
+    recent = client.get("/api/v1/owner/reports/sales?range_days=7", headers=headers).json()
+    assert recent["total_orders"] == 2
+    assert recent["total_revenue_paise"] == 55000
+
+    for order in db_session.scalars(select(Order)).all():
+        order.created_at = order.created_at - timedelta(days=30)
+    db_session.commit()
+    old_range = client.get("/api/v1/owner/reports/sales?range_days=7", headers=headers).json()
+    assert old_range["total_orders"] == 0
+    assert old_range["total_revenue_paise"] == 0
+    assert old_range["best_selling_items"] == []
+    assert old_range["payment_breakdown"]["cod_collected_count"] == 0
+    all_time = client.get("/api/v1/owner/reports/sales", headers=headers).json()
+    assert all_time["total_orders"] == 2

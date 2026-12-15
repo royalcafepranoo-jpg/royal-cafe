@@ -1,11 +1,17 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../../core/network/dio_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/utils/order_labels.dart';
+import '../../core/widgets/state_views.dart';
 import '../../models/owner_models.dart';
 import 'orders_controller.dart';
+import 'reject_order_dialog.dart';
 
 class OrderDetailScreen extends ConsumerStatefulWidget {
   const OrderDetailScreen({super.key, required this.orderId});
@@ -19,6 +25,12 @@ class OrderDetailScreen extends ConsumerStatefulWidget {
 class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
   bool _busy = false;
 
+  /// Copy fetched from the server when the order is not in the live list
+  /// (for example an older order opened from a notification).
+  OwnerOrderModel? _fetched;
+  bool _fetching = false;
+  String? _fetchError;
+
   OwnerOrderModel? _findOrder(List<OwnerOrderModel> orders) {
     for (final order in orders) {
       if (order.id == widget.orderId) return order;
@@ -26,10 +38,32 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
     return null;
   }
 
+  Future<void> _fetchOrder() async {
+    if (_fetching) return;
+    setState(() {
+      _fetching = true;
+      _fetchError = null;
+    });
+    try {
+      final resp = await ref.read(dioProvider).get('/owner/orders/${widget.orderId}');
+      if (!mounted) return;
+      setState(() => _fetched = OwnerOrderModel.fromJson(resp.data as Map<String, dynamic>));
+    } catch (e) {
+      if (mounted) setState(() => _fetchError = extractApiError(e));
+    } finally {
+      if (mounted) setState(() => _fetching = false);
+    }
+  }
+
   Future<void> _runAction(Future<void> Function() action) async {
     setState(() => _busy = true);
     try {
       await action();
+      HapticFeedback.mediumImpact();
+      // A fetched copy doesn't update from the live list, so reload it.
+      if (_fetched != null && _findOrder(ref.read(ordersControllerProvider).orders) == null) {
+        await _fetchOrder();
+      }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -83,49 +117,10 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
   }
 
   Future<void> _showRejectDialog(OwnerOrderModel order) async {
-    final reasonController = TextEditingController();
-    final isPrepaid = order.paymentStatus == 'PAID';
-
-    final reason = await showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Reject Order'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (isPrepaid) ...[
-              const Text(
-                'Note: This order is prepaid. Rejecting it will automatically initiate a refund record.',
-                style: TextStyle(fontSize: 12, color: AppColors.danger, fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 10),
-            ],
-            TextField(
-              controller: reasonController,
-              maxLines: 2,
-              decoration: const InputDecoration(
-                labelText: 'Rejection Reason *',
-                hintText: 'E.g. Item out of stock / Kitchen closed',
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
-          FilledButton(
-            style: FilledButton.styleFrom(backgroundColor: AppColors.danger),
-            onPressed: () {
-              if (reasonController.text.trim().length >= 3) {
-                Navigator.pop(ctx, reasonController.text.trim());
-              }
-            },
-            child: const Text('Confirm Reject'),
-          ),
-        ],
-      ),
+    final reason = await showRejectOrderDialog(
+      context,
+      isPrepaid: order.paymentStatus == 'PAID',
     );
-    reasonController.dispose();
     if (reason != null) {
       await _runAction(() => ref.read(ordersControllerProvider.notifier).rejectOrder(order.id, reason));
     }
@@ -179,12 +174,18 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
   @override
   Widget build(BuildContext context) {
     final orders = ref.watch(ordersControllerProvider).orders;
-    final order = _findOrder(orders);
+    final order = _findOrder(orders) ?? _fetched;
 
     if (order == null) {
+      if (!_fetching && _fetchError == null) {
+        // Not in the live list: load it straight from the server.
+        Future.microtask(_fetchOrder);
+      }
       return Scaffold(
         appBar: AppBar(title: const Text('Order Detail')),
-        body: const Center(child: Text('Order not found in current list.')),
+        body: _fetchError != null
+            ? ErrorView(message: _fetchError!, onRetry: _fetchOrder)
+            : const SkeletonList(itemCount: 3, itemHeight: 140),
       );
     }
 
@@ -203,7 +204,7 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
                       Text(
-                        order.status.replaceAll('_', ' '),
+                        orderStatusLabel(order.status),
                         style: const TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.w700,
@@ -211,7 +212,7 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                         ),
                       ),
                       Text(
-                        order.orderType.replaceAll('_', ' '),
+                        orderTypeLabel(order.orderType),
                         style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
                       ),
                     ],
@@ -233,6 +234,10 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
               ),
             ),
           ),
+          if (order.statusHistory.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _StatusTimeline(order: order),
+          ],
           const SizedBox(height: 12),
 
           // Customer & Table/Delivery Info
@@ -298,7 +303,7 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                     children: [
                       const Text('Order Items',
                           style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
-                      Text('${order.paymentMethod} · ${order.paymentStatus.replaceAll('_', ' ')}',
+                      Text(paymentLabel(order.paymentMethod, order.paymentStatus),
                           style: const TextStyle(fontSize: 12, color: AppColors.muted)),
                     ],
                   ),
@@ -496,6 +501,99 @@ class _TotalRow extends StatelessWidget {
         children: [
           Text(label, style: style),
           Text(formatInr(paise), style: style),
+        ],
+      ),
+    );
+  }
+}
+
+/// Vertical timeline of every status change, oldest first.
+class _StatusTimeline extends StatelessWidget {
+  const _StatusTimeline({required this.order});
+
+  final OwnerOrderModel order;
+
+  @override
+  Widget build(BuildContext context) {
+    final steps = [...order.statusHistory]..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('Timeline', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 12),
+            for (var i = 0; i < steps.length; i++)
+              _TimelineRow(step: steps[i], isLast: i == steps.length - 1),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TimelineRow extends StatelessWidget {
+  const _TimelineRow({required this.step, required this.isLast});
+
+  final OrderStatusStepModel step;
+  final bool isLast;
+
+  @override
+  Widget build(BuildContext context) {
+    final isBad = step.toStatus == 'REJECTED' || step.toStatus == 'CANCELLED';
+    final dotColor = isBad ? AppColors.danger : (isLast ? AppColors.accent : AppColors.success);
+    final label = step.toStatus == 'PENDING' ? 'Order placed' : orderStatusLabel(step.toStatus);
+    final time = DateFormat('hh:mm a').format(step.createdAt.toLocal());
+    final note = step.note;
+
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            width: 20,
+            child: Column(
+              children: [
+                Container(
+                  width: 12,
+                  height: 12,
+                  margin: const EdgeInsets.only(top: 3),
+                  decoration: BoxDecoration(color: dotColor, shape: BoxShape.circle),
+                ),
+                if (!isLast)
+                  Expanded(child: Container(width: 2, color: AppColors.border)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Padding(
+              padding: EdgeInsets.only(bottom: isLast ? 0 : 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: isLast ? FontWeight.w700 : FontWeight.w600,
+                            color: AppColors.ink,
+                          ),
+                        ),
+                      ),
+                      Text(time, style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+                    ],
+                  ),
+                  if (note != null && note.isNotEmpty)
+                    Text(note, style: const TextStyle(fontSize: 12, color: AppColors.muted)),
+                ],
+              ),
+            ),
+          ),
         ],
       ),
     );

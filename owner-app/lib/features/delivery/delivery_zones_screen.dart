@@ -5,6 +5,7 @@ import 'package:latlong2/latlong.dart';
 
 import '../../core/network/dio_client.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/state_views.dart';
 import '../../core/utils/formatters.dart';
 import '../../models/management_models.dart';
 import '../orders/order_detail_screen.dart';
@@ -127,7 +128,17 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
     }
   }
 
-  Future<void> _deleteZone(String id) async {
+  Future<void> _deleteZone(DeliveryZoneModel zone) async {
+    final confirmed = await showConfirmDialog(
+      context,
+      title: 'Delete ${zone.name}?',
+      message: 'Customers in this area will no longer be able to order delivery. '
+          'This cannot be undone.',
+      confirmLabel: 'Delete Zone',
+      destructive: true,
+    );
+    if (!confirmed) return;
+    final id = zone.id;
     try {
       await ref.read(dioProvider).delete('/owner/delivery-zones/$id');
       if (_editingZoneId == id) _clearDraft();
@@ -191,9 +202,9 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
           ),
         ),
         body: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? const SkeletonList(itemCount: 2, itemHeight: 280, header: true)
             : _error != null
-                ? Center(child: Text(_error!))
+                ? ErrorView(message: _error!, onRetry: _load)
                 : TabBarView(
                     children: [
                       ListView(
@@ -377,11 +388,13 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                                     children: [
                                       IconButton(
                                         icon: const Icon(Icons.edit_outlined),
+                                        tooltip: 'Edit zone',
                                         onPressed: () => _startEditZone(z),
                                       ),
                                       IconButton(
                                         icon: const Icon(Icons.delete_outline, color: AppColors.danger),
-                                        onPressed: () => _deleteZone(z.id),
+                                        tooltip: 'Delete zone',
+                                        onPressed: () => _deleteZone(z),
                                       ),
                                     ],
                                   ),

@@ -81,3 +81,96 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* ---------- Order placing and tracking animations ----------
+   Pure CSS on inline SVG: no animation library. The reduced-motion rule
+   above stops them for guests who prefer less motion. */
+
+@keyframes order-steam {
+  0% { transform: translateY(6px) scaleX(0.9); opacity: 0; }
+  30% { opacity: 0.85; }
+  100% { transform: translateY(-18px) scaleX(1.15); opacity: 0; }
+}
+.order-steam { animation: order-steam 2.4s ease-out infinite; transform-box: fill-box; transform-origin: center bottom; }
+.order-steam-2 { animation-delay: 0.8s; }
+.order-steam-3 { animation-delay: 1.6s; }
+
+@keyframes order-flame {
+  0%, 100% { transform: scaleY(1) scaleX(1); }
+  50% { transform: scaleY(1.25) scaleX(0.9); }
+}
+.order-flame { animation: order-flame 0.45s ease-in-out infinite; transform-box: fill-box; transform-origin: center bottom; }
+.order-flame-2 { animation-duration: 0.6s; animation-delay: 0.15s; }
+
+@keyframes order-lid {
+  0%, 70%, 100% { transform: translateY(0) rotate(0); }
+  78% { transform: translateY(-3px) rotate(-4deg); }
+  86% { transform: translateY(-1px) rotate(3deg); }
+}
+.order-lid { animation: order-lid 2.2s ease-in-out infinite; transform-box: fill-box; transform-origin: center bottom; }
+
+@keyframes order-ring {
+  0% { transform: scale(0.6); opacity: 0.7; }
+  100% { transform: scale(1.6); opacity: 0; }
+}
+.order-ring { animation: order-ring 2s ease-out infinite; transform-box: fill-box; transform-origin: center; }
+.order-ring-2 { animation-delay: 1s; }
+
+@keyframes order-wobble {
+  0%, 60%, 100% { transform: rotate(0); }
+  65% { transform: rotate(14deg); }
+  75% { transform: rotate(-12deg); }
+  85% { transform: rotate(8deg); }
+  92% { transform: rotate(-4deg); }
+}
+.order-wobble { animation: order-wobble 2s ease-in-out infinite; transform-box: fill-box; transform-origin: center top; }
+
+@keyframes order-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-3px); }
+}
+.order-bob { animation: order-bob 0.6s ease-in-out infinite; }
+
+@keyframes order-road {
+  from { stroke-dashoffset: 0; }
+  to { stroke-dashoffset: -40; }
+}
+.order-road { stroke-dasharray: 14 6; animation: order-road 0.6s linear infinite; }
+
+@keyframes order-twinkle {
+  0%, 100% { transform: scale(0.4); opacity: 0; }
+  50% { transform: scale(1); opacity: 1; }
+}
+.order-twinkle { animation: order-twinkle 1.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+.order-twinkle-2 { animation-delay: 0.5s; }
+.order-twinkle-3 { animation-delay: 1s; }
+
+@keyframes order-draw {
+  from { stroke-dashoffset: 60; }
+  to { stroke-dashoffset: 0; }
+}
+.order-draw { stroke-dasharray: 60; stroke-dashoffset: 60; animation: order-draw 0.6s 0.25s ease-out forwards; }
+
+@keyframes order-pop {
+  0% { transform: scale(0.3); opacity: 0; }
+  60% { transform: scale(1.08); opacity: 1; }
+  100% { transform: scale(1); }
+}
+.order-pop { animation: order-pop 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.2) both; }
+
+@keyframes order-confetti {
+  0% { transform: translate3d(0, -20px, 0) rotate(0); opacity: 1; }
+  100% { transform: translate3d(var(--drift, 0px), 340px, 0) rotate(540deg); opacity: 0; }
+}
+.order-confetti { animation: order-confetti 1.9s ease-in forwards; }
+
+@keyframes order-fade-out {
+  to { opacity: 0; visibility: hidden; }
+}
+.order-celebration { animation: order-fade-out 0.4s 2.6s ease-in forwards; }
+
+@keyframes order-step-pulse {
+  0% { box-shadow: 0 0 0 0 rgb(var(--brand-accent) / 0.45); }
+  100% { box-shadow: 0 0 0 10px rgb(var(--brand-accent) / 0); }
+}
+.order-step-current { animation: order-step-pulse 1.6s ease-out infinite; }
