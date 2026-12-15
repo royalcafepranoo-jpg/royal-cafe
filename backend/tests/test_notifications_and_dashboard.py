@@ -129,3 +129,62 @@ def test_notification_dispatch_retry_ack_and_dashboard_summary(
     assert logout_res.status_code == 200
     db_session.refresh(owner)
     assert "android-fcm-device-token-001" not in (owner.fcm_tokens or [])
+
+
+def test_fcm_http_v1_uses_high_priority_data_only_payload(monkeypatch) -> None:
+    import json
+    from types import SimpleNamespace
+
+    from google.oauth2 import service_account
+
+    from app.services.notification_service import FirebaseHTTPv1FCMTransport
+
+    captured: list[dict] = []
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def post(self, url, headers=None, json=None):
+            captured.append({"url": url, "headers": headers, "json": json})
+            return SimpleNamespace(status_code=200, text="ok")
+
+    class FakeCreds:
+        token = "fake-bearer-token"
+
+        def refresh(self, _req):
+            return None
+
+    monkeypatch.setattr(
+        service_account.Credentials,
+        "from_service_account_info",
+        staticmethod(lambda *a, **kw: FakeCreds()),
+    )
+    monkeypatch.setattr("app.services.notification_service.httpx.Client", FakeClient)
+
+    transport = FirebaseHTTPv1FCMTransport(
+        credentials_json=json.dumps({"project_id": "royalcafe-test"})
+    )
+    ok, err = transport.send(
+        tokens=["device-token-1"],
+        title="New DINE IN Order #ORD-1",
+        body="Guest placed an order.",
+        data={"order_id": "abc", "order_number": "ORD-1"},
+        channel_id="new_orders_alarm_v2",
+        sound="order_alert",
+    )
+
+    assert ok is True
+    assert err is None
+    assert len(captured) == 1
+    msg = captured[0]["json"]["message"]
+    assert "notification" not in msg
+    assert msg["android"]["priority"] == "HIGH"
+    assert msg["data"]["title"] == "New DINE IN Order #ORD-1"
+    assert msg["data"]["order_id"] == "abc"

@@ -2,11 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:latlong2/latlong.dart';
+import 'package:resturant/core/notifications/order_alert_service.dart';
 import 'package:resturant/core/storage/token_storage.dart';
 import 'package:resturant/core/theme/app_theme.dart';
 import 'package:resturant/core/utils/formatters.dart';
 import 'package:resturant/features/auth/login_screen.dart';
 import 'package:resturant/features/dashboard/dashboard_screen.dart';
+import 'package:resturant/features/orders/incoming_order_screen.dart';
 import 'package:resturant/features/orders/order_detail_screen.dart';
 import 'package:resturant/features/orders/orders_controller.dart';
 import 'package:resturant/features/orders/orders_screen.dart';
@@ -254,5 +256,49 @@ void main() {
     expect(report.paymentBreakdown.onlinePaidPaise, 380000);
     expect(report.paymentBreakdown.codPendingPaise, 20000);
     expect(report.bestSellingItems.single.itemName, 'Butter Chicken');
+  });
+
+  testWidgets('IncomingOrderBlockingOverlay shows order details and silences on tap', (
+    tester,
+  ) async {
+    final sample = _sampleOrder();
+    final fakeState = OrdersState(orders: [sample], isLoading: false, isWsConnected: true);
+    final container = ProviderContainer(
+      overrides: [
+        ordersControllerProvider.overrideWith(() => _FakeOrdersController(fakeState)),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    container.read(incomingOrderAlertQueueProvider.notifier).enqueue(
+          IncomingOrderAlertMeta(
+            orderId: sample.id,
+            title: 'New DELIVERY Order #${sample.orderNumber}',
+            body: '${sample.customerName} placed an order.',
+            orderNumber: sample.orderNumber,
+            orderType: sample.orderType,
+            receivedAt: DateTime.now(),
+          ),
+        );
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const IncomingOrderBlockingOverlay(),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('INCOMING ORDER · RINGING'), findsOneWidget);
+    expect(find.text('ORD-20261207-0001-ABCD'), findsOneWidget);
+    expect(find.text('ACCEPT (20 MIN)'), findsOneWidget);
+    expect(find.text('REJECT'), findsOneWidget);
+
+    await tester.tap(find.text('Silence Ring & Review Later'));
+    await tester.pump();
+    expect(container.read(incomingOrderAlertQueueProvider), isEmpty);
   });
 }

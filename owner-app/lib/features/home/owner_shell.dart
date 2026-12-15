@@ -7,6 +7,7 @@ import '../auth/auth_controller.dart';
 import '../dashboard/dashboard_screen.dart';
 import '../delivery/delivery_zones_screen.dart';
 import '../menu/menu_management_screen.dart';
+import '../orders/incoming_order_screen.dart';
 import '../orders/orders_controller.dart';
 import '../orders/orders_screen.dart';
 import '../reports/reports_screen.dart';
@@ -22,13 +23,16 @@ class OwnerShell extends ConsumerStatefulWidget {
 class _OwnerShellState extends ConsumerState<OwnerShell> with WidgetsBindingObserver {
   int _tabIndex = 0;
   int _ordersFilterIndex = 0;
+  bool _canFullScreenIntent = true;
+  bool _ignoringBattery = true;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     Future.microtask(() async {
-      await ref.read(orderAlertServiceProvider).initialize(
+      final alertService = ref.read(orderAlertServiceProvider);
+      await alertService.initialize(
         onOrderNotificationTap: (_) {
           if (mounted) {
             setState(() {
@@ -38,7 +42,20 @@ class _OwnerShellState extends ConsumerState<OwnerShell> with WidgetsBindingObse
           }
         },
       );
+      await alertService.syncFcmTokenWithBackend();
+      await _refreshPermissionFlags();
       await ref.read(ordersControllerProvider.notifier).startSync();
+    });
+  }
+
+  Future<void> _refreshPermissionFlags() async {
+    final alertService = ref.read(orderAlertServiceProvider);
+    final fullScreen = await alertService.canUseFullScreenIntent();
+    final battery = await alertService.isIgnoringBatteryOptimizations();
+    if (!mounted) return;
+    setState(() {
+      _canFullScreenIntent = fullScreen;
+      _ignoringBattery = battery;
     });
   }
 
@@ -51,6 +68,7 @@ class _OwnerShellState extends ConsumerState<OwnerShell> with WidgetsBindingObse
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      _refreshPermissionFlags();
       ref.read(ordersControllerProvider.notifier).refreshAll(alertOnNewPending: true);
     }
   }
@@ -58,6 +76,7 @@ class _OwnerShellState extends ConsumerState<OwnerShell> with WidgetsBindingObse
   @override
   Widget build(BuildContext context) {
     final ordersState = ref.watch(ordersControllerProvider);
+    final incomingAlerts = ref.watch(incomingOrderAlertQueueProvider);
     final user = ref.watch(authControllerProvider).valueOrNull;
     final pendingCount = ordersState.dashboard.pendingCount;
 
@@ -67,7 +86,7 @@ class _OwnerShellState extends ConsumerState<OwnerShell> with WidgetsBindingObse
       _ => 'Manage',
     };
 
-    return Scaffold(
+    final shellScaffold = Scaffold(
       appBar: AppBar(
         titleSpacing: 12,
         title: Row(
@@ -192,6 +211,70 @@ class _OwnerShellState extends ConsumerState<OwnerShell> with WidgetsBindingObse
                   ],
                 ),
               ),
+              const SizedBox(height: 16),
+              Card(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(16, 14, 16, 4),
+                      child: Text(
+                        'Order Alarm & Lock-Screen Alerts',
+                        style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+                      ),
+                    ),
+                    ListTile(
+                      leading: Icon(
+                        _canFullScreenIntent
+                            ? Icons.notifications_active
+                            : Icons.notification_important_outlined,
+                        color: _canFullScreenIntent ? AppColors.success : AppColors.danger,
+                      ),
+                      title: const Text('Full-Screen Lock-Screen Alerts'),
+                      subtitle: Text(
+                        _canFullScreenIntent
+                            ? 'Enabled · New orders wake & block screen over lock screen'
+                            : 'Tap to allow full-screen order alerts when phone is locked',
+                      ),
+                      trailing: _canFullScreenIntent
+                          ? const Icon(Icons.check_circle, color: AppColors.success)
+                          : const Icon(Icons.open_in_new),
+                      onTap: () => ref
+                          .read(orderAlertServiceProvider)
+                          .openFullScreenIntentSettings(),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: Icon(
+                        _ignoringBattery ? Icons.battery_saver : Icons.battery_alert_outlined,
+                        color: _ignoringBattery ? AppColors.success : AppColors.accent,
+                      ),
+                      title: const Text('Unrestricted Background Battery'),
+                      subtitle: Text(
+                        _ignoringBattery
+                            ? 'Enabled · Instant wake even when screen is off'
+                            : 'Tap to set Royal Cafe to Unrestricted battery usage',
+                      ),
+                      trailing: _ignoringBattery
+                          ? const Icon(Icons.check_circle, color: AppColors.success)
+                          : const Icon(Icons.open_in_new),
+                      onTap: () => ref
+                          .read(orderAlertServiceProvider)
+                          .openBatteryOptimizationSettings(),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.ring_volume, color: AppColors.accent),
+                      title: const Text('Test Continuous Order Ring'),
+                      subtitle: const Text(
+                        'Preview full-screen blocking Accept / Reject screen & alarm',
+                      ),
+                      trailing: const Icon(Icons.play_arrow),
+                      onTap: () => ref.read(orderAlertServiceProvider).triggerTestRing(),
+                    ),
+                  ],
+                ),
+              ),
               const SizedBox(height: 20),
               OutlinedButton.icon(
                 style: OutlinedButton.styleFrom(
@@ -238,6 +321,17 @@ class _OwnerShellState extends ConsumerState<OwnerShell> with WidgetsBindingObse
           ),
         ],
       ),
+    );
+
+    if (incomingAlerts.isEmpty) {
+      return shellScaffold;
+    }
+
+    return Stack(
+      children: [
+        shellScaffold,
+        const Positioned.fill(child: IncomingOrderBlockingOverlay()),
+      ],
     );
   }
 }

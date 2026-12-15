@@ -109,17 +109,23 @@ class FirebaseHTTPv1FCMTransport:
             errors: list[str] = []
             with httpx.Client(timeout=8.0) as client:
                 for token in tokens:
+                    # Send high-priority data-only payload so Android always invokes
+                    # FirebaseMessaging.onBackgroundMessage (even when app is closed)
+                    # to trigger full-screen intent + continuous ringing.
+                    data_payload = {
+                        **data,
+                        "title": title,
+                        "body": body,
+                        "channel_id": channel_id,
+                        "sound": sound,
+                    }
                     payload = {
                         "message": {
                             "token": token,
-                            "notification": {"title": title, "body": body},
-                            "data": data,
+                            "data": data_payload,
                             "android": {
                                 "priority": "HIGH",
-                                "notification": {
-                                    "channel_id": channel_id,
-                                    "sound": sound,
-                                },
+                                "ttl": "120s",
                             },
                         }
                     }
@@ -199,7 +205,7 @@ def dispatch_notification(
         title=notification.title,
         body=notification.body,
         data=data_strings,
-        channel_id="new_orders_v1",
+        channel_id="new_orders_alarm_v2",
         sound="order_alert",
     )
     if ok:

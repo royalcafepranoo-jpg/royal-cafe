@@ -129,11 +129,27 @@ class OrdersController extends Notifier<OrdersState> {
                   orderId: order.id,
                   title: 'New ${order.orderType.replaceAll('_', ' ')} Order #${order.orderNumber}',
                   body: '${order.customerName} placed an order.',
+                  orderNumber: order.orderNumber,
+                  orderType: order.orderType,
                 );
           }
         }
       }
       _knownOrderIds = fetchedOrders.map((o) => o.id).toSet();
+
+      // Auto-dismiss any ringing alert if its order was already acted upon elsewhere.
+      final activeQueue = ref.read(incomingOrderAlertQueueProvider);
+      if (activeQueue.isNotEmpty) {
+        final pendingIds = fetchedOrders
+            .where((o) => o.status == 'PENDING')
+            .map((o) => o.id)
+            .toSet();
+        for (final meta in activeQueue) {
+          if (meta.orderId != kTestRingOrderId && !pendingIds.contains(meta.orderId)) {
+            await ref.read(orderAlertServiceProvider).dismissOrderAlert(meta.orderId);
+          }
+        }
+      }
 
       state = state.copyWith(
         orders: fetchedOrders,
@@ -179,11 +195,14 @@ class OrdersController extends Notifier<OrdersState> {
               final data = msg['data'] as Map<String, dynamic>? ?? const {};
               final orderId = data['id']?.toString() ?? '';
               final orderNumber = data['order_number']?.toString() ?? '';
-              final orderType = (data['order_type']?.toString() ?? '').replaceAll('_', ' ');
+              final rawOrderType = data['order_type']?.toString() ?? '';
+              final orderType = rawOrderType.replaceAll('_', ' ');
               await ref.read(orderAlertServiceProvider).triggerNewOrderAlert(
                     orderId: orderId,
                     title: 'New $orderType Order #$orderNumber',
                     body: 'Tap to accept or reject this order.',
+                    orderNumber: orderNumber,
+                    orderType: rawOrderType,
                   );
               await refreshAll(alertOnNewPending: false);
             } else if (eventType == 'order.updated') {
@@ -228,6 +247,7 @@ class OrdersController extends Notifier<OrdersState> {
       data: {'estimated_prep_minutes': prepMinutes},
     );
     final updated = OwnerOrderModel.fromJson(resp.data as Map<String, dynamic>);
+    await ref.read(orderAlertServiceProvider).dismissOrderAlert(orderId);
     await refreshAll(alertOnNewPending: false);
     return updated;
   }
@@ -238,6 +258,7 @@ class OrdersController extends Notifier<OrdersState> {
       data: {'reason': reason.trim()},
     );
     final updated = OwnerOrderModel.fromJson(resp.data as Map<String, dynamic>);
+    await ref.read(orderAlertServiceProvider).dismissOrderAlert(orderId);
     await refreshAll(alertOnNewPending: false);
     return updated;
   }
