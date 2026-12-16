@@ -269,7 +269,7 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
         data: {
           'target_latitude': pending.point.latitude,
           'target_longitude': pending.point.longitude,
-          'corridor_radius_meters': 200,
+          'corridor_radius_meters': 100,
         },
       );
       if (!mounted || !_pendingPlaces.contains(pending)) return;
@@ -343,7 +343,7 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
             'name': p.nameCtrl.text.trim().isEmpty ? 'Delivery Road Place' : p.nameCtrl.text.trim(),
             'target_latitude': p.point.latitude,
             'target_longitude': p.point.longitude,
-            'corridor_radius_meters': 200,
+            'corridor_radius_meters': 100,
             'delivery_fee_paise': feePaise,
             'min_order_paise': minOrderPaise,
             'estimated_delivery_minutes':
@@ -366,7 +366,7 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Saved $savedCount road ${savedCount == 1 ? 'place' : 'places'} (covers road + 200m around road).',
+            'Saved $savedCount road ${savedCount == 1 ? 'place' : 'places'} (covers road + 100m around road).',
           ),
           backgroundColor: AppColors.success,
         ),
@@ -850,7 +850,7 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                             )
                           else ...[
                             const Text(
-                              'Tap multiple delivery places on the map (or search above). Every connected road and 200 m around that road will accept orders.',
+                              'Tap multiple delivery places on the map (or search above). Every connected road and 100 m around that road will accept orders.',
                               style: TextStyle(fontSize: 12, color: AppColors.muted),
                             ),
                             if (_pendingPlaces.isNotEmpty) ...[
@@ -919,7 +919,7 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                                     : const Icon(Icons.add_road_rounded),
                                 label: Text(
                                   connectedCount > 0
-                                      ? 'Save $connectedCount Connected ${connectedCount == 1 ? 'Place' : 'Places'} (+200m Road)'
+                                      ? 'Save $connectedCount Connected ${connectedCount == 1 ? 'Place' : 'Places'} (+100m Road)'
                                       : 'Waiting for connected road place...',
                                 ),
                               ),
@@ -968,7 +968,7 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                                                   child: Text(
                                                     z.isRoadCorridor
                                                         ? (z.roadAvailable
-                                                            ? 'Road OK · ${z.corridorRadiusMeters ?? 200}m'
+                                                            ? 'Road OK · ${z.corridorRadiusMeters ?? 100}m'
                                                             : 'No Road')
                                                         : 'Area',
                                                     style: TextStyle(
@@ -1131,7 +1131,7 @@ class _PendingPlaceCard extends StatelessWidget {
                 )
               else if (ok)
                 Text(
-                  'Road connected · $distanceLabel (~${pending.preview?.estimatedTravelMinutes ?? 20} min) · Covers road & 200m buffer',
+                  'Road connected · $distanceLabel (~${pending.preview?.estimatedTravelMinutes ?? 20} min) · Covers road & 100m buffer',
                   style: const TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w600,

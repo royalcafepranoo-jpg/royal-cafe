@@ -80,9 +80,9 @@ def _polygon_to_geojson(poly: Polygon) -> GeoJSONPolygon:
 def build_road_corridor_polygon(
     db: Session,
     route_coordinates: list[list[float]],
-    radius_meters: int = 200,
+    radius_meters: int = 100,
 ) -> GeoJSONPolygon:
-    """Buffer a driving road polyline by ``radius_meters`` (default 200 m).
+    """Buffer a driving road polyline by ``radius_meters`` (default 100 m).
 
     Uses PostGIS spherical geography buffering on PostgreSQL and a local metric
     projection + Shapely buffer on SQLite unit tests.
@@ -200,7 +200,7 @@ def find_matching_delivery_zone_with_reason(
         return (
             None,
             "Selected location is outside our active delivery area "
-            "(must be within 200 m of an active delivery road or inside a delivery zone).",
+            "(must be within 100 m of an active delivery road or inside a delivery zone).",
         )
 
     if not verify_road:
@@ -217,7 +217,7 @@ def find_matching_delivery_zone_with_reason(
             latitude,
             longitude,
             zone_road_distance_meters=zone.road_distance_meters,
-            corridor_radius_meters=zone.corridor_radius_meters or 200,
+            corridor_radius_meters=zone.corridor_radius_meters or 100,
         )
         if ok:
             return zone, None

@@ -357,7 +357,7 @@ class RoadCorridorPreviewModel {
       originLongitude: (json['origin_longitude'] as num).toDouble(),
       targetLatitude: (json['target_latitude'] as num).toDouble(),
       targetLongitude: (json['target_longitude'] as num).toDouble(),
-      corridorRadiusMeters: json['corridor_radius_meters'] as int? ?? 200,
+      corridorRadiusMeters: json['corridor_radius_meters'] as int? ?? 100,
       roadDistanceMeters: json['road_distance_meters'] as int? ?? 0,
       estimatedTravelMinutes: json['estimated_travel_minutes'] as int?,
       routeCoordinates: DeliveryZoneModel._parseLatLngList(rawRoute),

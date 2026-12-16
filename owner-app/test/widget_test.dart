@@ -590,7 +590,7 @@ void main() {
       'origin_longitude': 75.6000,
       'target_latitude': 33.0970,
       'target_longitude': 75.6150,
-      'corridor_radius_meters': 200,
+      'corridor_radius_meters': 100,
       'road_distance_meters': 1650,
       'estimated_travel_minutes': 18,
       'route_coordinates': [
@@ -611,7 +611,7 @@ void main() {
       },
     });
     expect(preview.roadAvailable, isTrue);
-    expect(preview.corridorRadiusMeters, 200);
+    expect(preview.corridorRadiusMeters, 100);
     expect(preview.roadDistanceMeters, 1650);
     expect(preview.routeCoordinates.length, 2);
     expect(preview.boundaryVertices.length, 4);
@@ -622,7 +622,7 @@ void main() {
       'zone_type': 'ROAD_CORRIDOR',
       'target_latitude': 33.0970,
       'target_longitude': 75.6150,
-      'corridor_radius_meters': 200,
+      'corridor_radius_meters': 100,
       'road_distance_meters': 1650,
       'route_coordinates': [
         [75.6000, 33.0950],

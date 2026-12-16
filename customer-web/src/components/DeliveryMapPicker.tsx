@@ -204,7 +204,7 @@ export default function DeliveryMapPicker({
         const latLngRings = zone.boundary.coordinates.map((ring) =>
           ring.map(([lng, lat]) => [lat, lng] as [number, number]),
         );
-        const radiusLabel = zone.corridor_radius_meters ?? 200;
+        const radiusLabel = zone.corridor_radius_meters ?? 100;
         const tooltip = isRoad
           ? `${zone.name} · Road + ${radiusLabel}m · Delivery ${formatINR(zone.delivery_fee_paise)}`
           : `${zone.name} · Delivery ${formatINR(zone.delivery_fee_paise)}`;
@@ -424,7 +424,7 @@ export default function DeliveryMapPicker({
               : latitude !== null && longitude !== null
                 ? `Pinned at ${latitude.toFixed(5)}, ${longitude.toFixed(5)} (drag pin or tap map to adjust)`
                 : zones.some((z) => z.zone_type === "ROAD_CORRIDOR")
-                  ? "Allow GPS or tap along a highlighted delivery road (within 200m) to set your pin."
+                  ? "Allow GPS or tap along a highlighted delivery road (within 100m) to set your pin."
                   : "Allow GPS or tap anywhere inside the shaded delivery zone on the map."}
         </span>
       </p>

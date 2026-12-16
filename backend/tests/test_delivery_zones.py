@@ -310,14 +310,14 @@ def test_hilly_road_corridor_preview_create_200m_buffer_and_road_availability(
     assert no_road_create.status_code == 400
     assert no_road_create.json()["error"]["code"] == "NO_ROAD_AVAILABLE"
 
-    # 2. Preview + Save a valid marked road place (200m buffer around road)
+    # 2. Preview + Save a valid marked road place (100m buffer around road)
     preview_ok = client.post(
         "/api/v1/owner/delivery-zones/preview-road",
         headers=headers,
         json={
             "target_latitude": 33.0970,
             "target_longitude": 75.6150,
-            "corridor_radius_meters": 200,
+            "corridor_radius_meters": 100,
         },
     )
     assert preview_ok.status_code == 200
@@ -334,7 +334,7 @@ def test_hilly_road_corridor_preview_create_200m_buffer_and_road_availability(
             "name": "Malnai Road",
             "target_latitude": 33.0970,
             "target_longitude": 75.6150,
-            "corridor_radius_meters": 200,
+            "corridor_radius_meters": 100,
             "delivery_fee_paise": 3000,
             "min_order_paise": 15000,
         },
@@ -342,33 +342,33 @@ def test_hilly_road_corridor_preview_create_200m_buffer_and_road_availability(
     assert created_zone.status_code == 201, created_zone.text
     zone_data = created_zone.json()
     assert zone_data["zone_type"] == "ROAD_CORRIDOR"
-    assert zone_data["corridor_radius_meters"] == 200
+    assert zone_data["corridor_radius_meters"] == 100
     assert zone_data["road_distance_meters"] == 1650
     assert zone_data["road_available"] is True
 
-    # 3. Customer ~140m off the road (within 200m corridor) is eligible (~0.00125 deg lat)
+    # 3. Customer ~65m off the road (within 100m corridor) is eligible (~0.00058 deg lat)
     near_road = client.post(
         "/api/v1/public/delivery/check",
-        json={"latitude": 33.0955 + 0.00125, "longitude": 75.6100},
+        json={"latitude": 33.0955 + 0.00058, "longitude": 75.6100},
     )
     assert near_road.status_code == 200
     assert near_road.json()["eligible"] is True
     assert near_road.json()["road_verified"] is True
     assert near_road.json()["zone_name"] == "Malnai Road"
 
-    # 4. Customer ~350m off the road (outside 200m corridor) is ineligible
+    # 4. Customer ~165m off the road (outside 100m corridor) is ineligible (~0.00148 deg lat)
     far_off_road = client.post(
         "/api/v1/public/delivery/check",
-        json={"latitude": 33.0955 + 0.0032, "longitude": 75.6100},
+        json={"latitude": 33.0955 + 0.00148, "longitude": 75.6100},
     )
     assert far_off_road.status_code == 200
     assert far_off_road.json()["eligible"] is False
 
-    # 5. Customer inside 200m crow-flies but with no connecting road is ineligible
+    # 5. Customer inside 100m crow-flies but with no connecting road is ineligible
     route_state["customer_ok"] = False
     no_conn = client.post(
         "/api/v1/public/delivery/check",
-        json={"latitude": 33.0955 + 0.0010, "longitude": 75.6100},
+        json={"latitude": 33.0955 + 0.00058, "longitude": 75.6100},
     )
     assert no_conn.status_code == 200
     assert no_conn.json()["eligible"] is False

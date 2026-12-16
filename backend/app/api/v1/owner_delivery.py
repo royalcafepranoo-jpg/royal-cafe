@@ -125,7 +125,7 @@ def preview_road_corridor(
     current_user: User = Depends(require_roles(UserRole.OWNER, UserRole.MANAGER)),
     db: Session = Depends(get_db),
 ) -> RoadCorridorPreviewResponse:
-    """Check if a drivable road reaches the marked place and preview its 200 m buffer."""
+    """Check if a drivable road reaches the marked place and preview its 100 m buffer."""
     origin_lat, origin_lng = _resolve_restaurant_origin(
         db,
         current_user.restaurant_id,
@@ -186,7 +186,7 @@ def create_road_corridor_zone(
     current_user: User = Depends(require_roles(UserRole.OWNER, UserRole.MANAGER)),
     db: Session = Depends(get_db),
 ) -> DeliveryZoneResponse:
-    """Mark a destination place and cover its road + 200 m buffer when road is connected."""
+    """Mark a destination place and cover its road + 100 m buffer when road is connected."""
     origin_lat, origin_lng = _resolve_restaurant_origin(db, current_user.restaurant_id)
     try:
         route = road_routing.fetch_driving_road(
@@ -297,7 +297,7 @@ def refresh_road_corridor_zone(
         zone.road_available = False
         zone.is_active = False
     else:
-        radius = zone.corridor_radius_meters or 200
+        radius = zone.corridor_radius_meters or 100
         boundary_geojson = build_road_corridor_polygon(
             db,
             route.coordinates,

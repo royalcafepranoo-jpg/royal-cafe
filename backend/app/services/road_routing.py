@@ -157,7 +157,7 @@ def verify_customer_road_connection(
     """Confirm a customer pin has a connected road from the restaurant route.
 
     Returns ``(True, None)`` if reachable along the corridor or if the external
-    router is unreachable (falling back to the pre-verified PostGIS 200 m buffer).
+    router is unreachable (falling back to the pre-verified PostGIS 100 m buffer).
     Returns ``(False, reason)`` when OSRM confirms there is no drivable road or
     the spot lies across an unconnected valley detour.
     """
