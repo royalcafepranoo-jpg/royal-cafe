@@ -181,6 +181,96 @@ class CustomerHighlight extends StatelessWidget {
   }
 }
 
+/// Free high-resolution satellite imagery + place labels overlay for hilly maps.
+const kSatelliteTileUrl =
+    'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const kSatelliteLabelsUrl =
+    'https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}';
+const kStreetTileUrl = 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+
+/// Compact Map / Satellite toggle pill overlaid on interactive maps.
+class MapStyleTogglePill extends StatelessWidget {
+  const MapStyleTogglePill({
+    super.key,
+    required this.satellite,
+    required this.onChanged,
+  });
+
+  final bool satellite;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: Colors.white.withValues(alpha: 0.95),
+      elevation: 2,
+      borderRadius: BorderRadius.circular(10),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _StyleChip(
+            label: 'Satellite',
+            icon: Icons.satellite_alt_rounded,
+            selected: satellite,
+            onTap: () => onChanged(true),
+          ),
+          _StyleChip(
+            label: 'Map',
+            selected: !satellite,
+            onTap: () => onChanged(false),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _StyleChip extends StatelessWidget {
+  const _StyleChip({
+    required this.label,
+    this.icon,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final IconData? icon;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: selected ? AppColors.ink : Colors.transparent,
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 13, color: selected ? Colors.white : AppColors.ink),
+              const SizedBox(width: 4),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w700,
+                color: selected ? Colors.white : AppColors.ink,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 /// Launches external map navigation to the customer's pinned coordinates.
 Future<void> openDeliveryDirections(double lat, double lng) async {
   final uri = Uri.parse(
@@ -227,7 +317,7 @@ class DeliveryDestinationSection extends StatelessWidget {
                 const SizedBox(width: 5),
                 Flexible(
                   child: Text(
-                    'Route: $zoneName',
+                    'Delivery Place: $zoneName',
                     style: const TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -289,44 +379,89 @@ class DeliveryDestinationSection extends StatelessWidget {
           ),
           if (showMap) ...[
             const SizedBox(height: 10),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: SizedBox(
-                height: 165,
-                child: FlutterMap(
-                  options: MapOptions(
-                    initialCenter: LatLng(lat, lng),
-                    initialZoom: 15,
-                    interactionOptions: const InteractionOptions(
-                      flags: InteractiveFlag.pinchZoom | InteractiveFlag.drag,
-                    ),
-                  ),
-                  children: [
-                    TileLayer(
-                      urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-                      userAgentPackageName: 'com.royalcafepranoo',
-                    ),
-                    MarkerLayer(
-                      markers: [
-                        Marker(
-                          point: LatLng(lat, lng),
-                          width: 34,
-                          height: 34,
-                          child: const Icon(
-                            Icons.location_pin,
-                            color: AppColors.danger,
-                            size: 34,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                ),
-              ),
-            ),
+            _DeliveryPinMiniMap(lat: lat, lng: lng),
           ],
         ],
       ],
+    );
+  }
+}
+
+class _DeliveryPinMiniMap extends StatefulWidget {
+  const _DeliveryPinMiniMap({required this.lat, required this.lng});
+
+  final double lat;
+  final double lng;
+
+  @override
+  State<_DeliveryPinMiniMap> createState() => _DeliveryPinMiniMapState();
+}
+
+class _DeliveryPinMiniMapState extends State<_DeliveryPinMiniMap> {
+  bool _satellite = true;
+
+  @override
+  Widget build(BuildContext context) {
+    final target = LatLng(widget.lat, widget.lng);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(12),
+      child: SizedBox(
+        height: 175,
+        child: Stack(
+          children: [
+            FlutterMap(
+              options: MapOptions(
+                initialCenter: target,
+                initialZoom: 16,
+                interactionOptions: const InteractionOptions(
+                  flags: InteractiveFlag.pinchZoom | InteractiveFlag.drag,
+                ),
+              ),
+              children: [
+                if (_satellite) ...[
+                  TileLayer(
+                    key: const ValueKey('mini-sat'),
+                    urlTemplate: kSatelliteTileUrl,
+                    userAgentPackageName: 'com.royalcafepranoo',
+                  ),
+                  TileLayer(
+                    key: const ValueKey('mini-labels'),
+                    urlTemplate: kSatelliteLabelsUrl,
+                    userAgentPackageName: 'com.royalcafepranoo',
+                  ),
+                ] else
+                  TileLayer(
+                    key: const ValueKey('mini-street'),
+                    urlTemplate: kStreetTileUrl,
+                    userAgentPackageName: 'com.royalcafepranoo',
+                  ),
+                MarkerLayer(
+                  markers: [
+                    Marker(
+                      point: target,
+                      width: 34,
+                      height: 34,
+                      child: const Icon(
+                        Icons.location_pin,
+                        color: AppColors.danger,
+                        size: 34,
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+            Positioned(
+              top: 8,
+              right: 8,
+              child: MapStyleTogglePill(
+                satellite: _satellite,
+                onChanged: (val) => setState(() => _satellite = val),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

@@ -328,6 +328,19 @@ function OrderTrackingContent() {
             {order.order_type.replaceAll("_", " ")}
             {order.table_number ? ` · ${order.table_number}` : ""}
           </p>
+          {order.order_type === "DELIVERY" &&
+            order.delivery_address_snapshot &&
+            typeof order.delivery_address_snapshot.zone_name === "string" && (
+              <p className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-900">
+                Delivery Place: {order.delivery_address_snapshot.zone_name}
+                {typeof order.delivery_address_snapshot.address_line1 === "string" &&
+                order.delivery_address_snapshot.address_line1.trim() &&
+                order.delivery_address_snapshot.address_line1.trim().toLowerCase() !==
+                  order.delivery_address_snapshot.zone_name.trim().toLowerCase()
+                  ? ` · ${order.delivery_address_snapshot.address_line1}`
+                  : ""}
+              </p>
+            )}
           {order.estimated_prep_minutes && !isTerminalNegative && (
             <p className="text-xs font-medium text-brand-accent">
               Estimated preparation time: {order.estimated_prep_minutes} mins

@@ -288,10 +288,14 @@ def create_public_order(
                 message=failure_reason or "Selected location is outside our active delivery area.",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
+        corridor_place = (
+            matched_zone.name if matched_zone.zone_type == "ROAD_CORRIDOR" else None
+        )
         delivery_snapshot = {
             **payload.delivery_address.model_dump(),
             "zone_id": str(matched_zone.id),
             "zone_name": matched_zone.name,
+            "corridor_place": corridor_place,
         }
         delivery_point = WKTElement(
             f"POINT({payload.delivery_address.longitude} {payload.delivery_address.latitude})",

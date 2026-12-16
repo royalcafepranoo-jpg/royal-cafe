@@ -742,8 +742,10 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('Route: Malnai Road'), findsOneWidget);
+    expect(find.text('Delivery Place: Malnai Road'), findsOneWidget);
     expect(find.text('GPS: 33.09680, 75.61450'), findsOneWidget);
     expect(find.text('Open in Google Maps'), findsOneWidget);
+    expect(find.text('Satellite'), findsOneWidget);
+    expect(find.text('Map'), findsOneWidget);
   });
 }

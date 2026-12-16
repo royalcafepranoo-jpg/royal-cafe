@@ -9,6 +9,7 @@ import 'package:latlong2/latlong.dart';
 import '../../core/network/dio_client.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/utils/formatters.dart';
+import '../../core/widgets/order_highlights.dart';
 import '../../core/widgets/state_views.dart';
 import '../../models/management_models.dart';
 import '../orders/order_detail_screen.dart';
@@ -61,6 +62,7 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
   RestaurantConfigModel? _restaurant;
   List<DeliveryZoneModel> _zones = const [];
   _DeliveryMapMode _mode = _DeliveryMapMode.markPlaces;
+  bool _satelliteView = true;
 
   final List<_PendingMarkedPlace> _pendingPlaces = [];
   int _nextPlaceSeq = 1;
@@ -688,25 +690,40 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                           ClipRRect(
                             borderRadius: BorderRadius.circular(14),
                             child: SizedBox(
-                              height: 300,
-                              child: FlutterMap(
-                                mapController: _mapCtrl,
-                                options: MapOptions(
-                                  initialCenter: center,
-                                  initialZoom: 13.5,
-                                  onTap: (_, latLng) {
-                                    if (_mode == _DeliveryMapMode.markPlaces) {
-                                      _addMarkedPlace(latLng);
-                                    } else {
-                                      _saveRestaurantLocation(latLng);
-                                    }
-                                  },
-                                ),
+                              height: 310,
+                              child: Stack(
                                 children: [
-                                  TileLayer(
-                                    urlTemplate: _tileUrl(),
-                                    userAgentPackageName: 'com.royalcafepranoo',
-                                  ),
+                                  FlutterMap(
+                                    mapController: _mapCtrl,
+                                    options: MapOptions(
+                                      initialCenter: center,
+                                      initialZoom: 14,
+                                      onTap: (_, latLng) {
+                                        if (_mode == _DeliveryMapMode.markPlaces) {
+                                          _addMarkedPlace(latLng);
+                                        } else {
+                                          _saveRestaurantLocation(latLng);
+                                        }
+                                      },
+                                    ),
+                                    children: [
+                                      if (_satelliteView) ...[
+                                        TileLayer(
+                                          key: const ValueKey('zones-sat'),
+                                          urlTemplate: kSatelliteTileUrl,
+                                          userAgentPackageName: 'com.royalcafepranoo',
+                                        ),
+                                        TileLayer(
+                                          key: const ValueKey('zones-labels'),
+                                          urlTemplate: kSatelliteLabelsUrl,
+                                          userAgentPackageName: 'com.royalcafepranoo',
+                                        ),
+                                      ] else
+                                        TileLayer(
+                                          key: const ValueKey('zones-street'),
+                                          urlTemplate: _tileUrl(),
+                                          userAgentPackageName: 'com.royalcafepranoo',
+                                        ),
                                   PolygonLayer(
                                     polygons: [
                                       ..._zones.where((z) => z.vertices.length >= 3).map((z) {
@@ -839,8 +856,18 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                                   ),
                                 ],
                               ),
-                            ),
+                              Positioned(
+                                top: 10,
+                                right: 10,
+                                child: MapStyleTogglePill(
+                                  satellite: _satelliteView,
+                                  onChanged: (val) => setState(() => _satelliteView = val),
+                                ),
+                              ),
+                            ],
                           ),
+                        ),
+                      ),
                           const SizedBox(height: 8),
                           if (_mode == _DeliveryMapMode.setRestaurantPin)
                             const Text(

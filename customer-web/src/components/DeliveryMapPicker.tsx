@@ -2,7 +2,7 @@
 
 import "leaflet/dist/leaflet.css";
 
-import { LocateFixed, MapPin, Search } from "lucide-react";
+import { Layers, LocateFixed, MapPin, Search } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { checkDeliveryEligibility, fetchPublicDeliveryZones } from "@/lib/api";
@@ -24,6 +24,11 @@ interface DeliveryMapPickerProps {
   onAddressSuggested?: (suggested: SuggestedAddress) => void;
 }
 
+const ESRI_SATELLITE_URL =
+  "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}";
+const ESRI_LABELS_URL =
+  "https://services.arcgisonline.com/ArcGIS/rest/services/Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}";
+
 export default function DeliveryMapPicker({
   restaurant,
   latitude,
@@ -34,10 +39,14 @@ export default function DeliveryMapPicker({
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<import("leaflet").Map | null>(null);
   const pinLayerRef = useRef<import("leaflet").Marker | null>(null);
+  const streetLayerRef = useRef<import("leaflet").TileLayer | null>(null);
+  const satLayerRef = useRef<import("leaflet").TileLayer | null>(null);
+  const satLabelsLayerRef = useRef<import("leaflet").TileLayer | null>(null);
   const autoRequestedRef = useRef(false);
   const manualOverrideRef = useRef(false);
 
   const [zones, setZones] = useState<PublicDeliveryZone[]>([]);
+  const [mapStyle, setMapStyle] = useState<"satellite" | "street">("satellite");
   const [checkResult, setCheckResult] = useState<DeliveryCheckResponse | null>(null);
   const [checking, setChecking] = useState(false);
   const [detectingGps, setDetectingGps] = useState(false);
@@ -132,7 +141,7 @@ export default function DeliveryMapPicker({
     if (!map) return;
 
     if (panZoom) {
-      map.setView([lat, lng], Math.max(map.getZoom(), 14));
+      map.setView([lat, lng], Math.max(map.getZoom(), 15));
     }
 
     if (pinLayerRef.current) {
@@ -175,15 +184,34 @@ export default function DeliveryMapPicker({
 
       const provider = restaurant?.map_config?.provider ?? "osm";
       const apiKey = restaurant?.map_config?.public_api_key ?? "";
-      const tileUrl =
+      const streetUrl =
         provider === "mapbox" && apiKey
           ? `https://api.mapbox.com/styles/v1/mapbox/streets-v12/tiles/{z}/{x}/{y}?access_token=${encodeURIComponent(apiKey)}`
           : "https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png";
 
-      L.tileLayer(tileUrl, {
+      const streetLayer = L.tileLayer(streetUrl, {
         attribution: "&copy; OpenStreetMap contributors",
         maxZoom: 19,
-      }).addTo(map);
+      });
+      const satLayer = L.tileLayer(ESRI_SATELLITE_URL, {
+        attribution: "Tiles &copy; Esri",
+        maxZoom: 19,
+      });
+      const satLabelsLayer = L.tileLayer(ESRI_LABELS_URL, {
+        maxZoom: 19,
+        opacity: 0.9,
+      });
+
+      streetLayerRef.current = streetLayer;
+      satLayerRef.current = satLayer;
+      satLabelsLayerRef.current = satLabelsLayer;
+
+      if (mapStyle === "satellite") {
+        satLayer.addTo(map);
+        satLabelsLayer.addTo(map);
+      } else {
+        streetLayer.addTo(map);
+      }
 
       // Restaurant location pin
       if (restaurant?.latitude && restaurant?.longitude) {
@@ -209,10 +237,10 @@ export default function DeliveryMapPicker({
           ? `${zone.name} · Road + ${radiusLabel}m · Delivery ${formatINR(zone.delivery_fee_paise)}`
           : `${zone.name} · Delivery ${formatINR(zone.delivery_fee_paise)}`;
         L.polygon(latLngRings, {
-          color: isRoad ? "#047857" : "#B45309",
+          color: isRoad ? "#10B981" : "#B45309",
           weight: 2,
           fillColor: isRoad ? "#10B981" : "#B45309",
-          fillOpacity: isRoad ? 0.16 : 0.1,
+          fillOpacity: isRoad ? 0.22 : 0.14,
         })
           .bindTooltip(tooltip)
           .addTo(map);
@@ -222,9 +250,9 @@ export default function DeliveryMapPicker({
             ([lng, lat]) => [lat, lng] as [number, number],
           );
           L.polyline(routeLatLngs, {
-            color: "#065F46",
+            color: "#059669",
             weight: 4,
-            opacity: 0.9,
+            opacity: 0.95,
           }).addTo(map);
         }
 
@@ -264,11 +292,32 @@ export default function DeliveryMapPicker({
         mapInstanceRef.current.remove();
         mapInstanceRef.current = null;
         pinLayerRef.current = null;
+        streetLayerRef.current = null;
+        satLayerRef.current = null;
+        satLabelsLayerRef.current = null;
       }
     };
-    // Intentionally keep map instance alive across pin moves.
+    // Intentionally keep map instance alive across pin/layer updates.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [zones, restaurant, defaultLat, defaultLng, placeOrMoveMarker]);
+
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    const street = streetLayerRef.current;
+    const sat = satLayerRef.current;
+    const labels = satLabelsLayerRef.current;
+    if (!map || !street || !sat || !labels) return;
+
+    if (mapStyle === "satellite") {
+      if (map.hasLayer(street)) map.removeLayer(street);
+      if (!map.hasLayer(sat)) sat.addTo(map);
+      if (!map.hasLayer(labels)) labels.addTo(map);
+    } else {
+      if (map.hasLayer(sat)) map.removeLayer(sat);
+      if (map.hasLayer(labels)) map.removeLayer(labels);
+      if (!map.hasLayer(street)) street.addTo(map);
+    }
+  }, [mapStyle]);
 
   useEffect(() => {
     if (latitude !== null && longitude !== null) {
@@ -409,10 +458,37 @@ export default function DeliveryMapPicker({
         </button>
       </div>
 
-      <div
-        ref={mapContainerRef}
-        className="h-64 w-full overflow-hidden rounded-xl border border-brand-border bg-stone-100"
-      />
+      <div className="relative">
+        <div
+          ref={mapContainerRef}
+          className="h-64 w-full overflow-hidden rounded-xl border border-brand-border bg-stone-100"
+        />
+        <div className="absolute right-2.5 top-2.5 z-[500] inline-flex overflow-hidden rounded-lg border border-black/15 bg-white/95 shadow-md backdrop-blur">
+          <button
+            type="button"
+            onClick={() => setMapStyle("satellite")}
+            className={`inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+              mapStyle === "satellite"
+                ? "bg-brand-ink text-white"
+                : "text-brand-ink hover:bg-black/5"
+            }`}
+          >
+            <Layers className="h-3.5 w-3.5" aria-hidden="true" />
+            <span>Satellite</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMapStyle("street")}
+            className={`px-2.5 py-1.5 text-xs font-semibold transition-colors ${
+              mapStyle === "street"
+                ? "bg-brand-ink text-white"
+                : "text-brand-ink hover:bg-black/5"
+            }`}
+          >
+            Map
+          </button>
+        </div>
+      </div>
 
       <p className="flex items-center gap-1.5 text-xs text-brand-muted">
         <MapPin className="h-3.5 w-3.5 shrink-0 text-brand-accent" aria-hidden="true" />
@@ -450,7 +526,7 @@ export default function DeliveryMapPicker({
         >
           {checkResult.eligible ? (
             <span>
-              Delivery available in <strong>{checkResult.zone_name}</strong> · Delivery fee{" "}
+              Delivery place: <strong>{checkResult.zone_name}</strong> · Delivery fee{" "}
               {formatINR(checkResult.delivery_fee_paise)} · Min order{" "}
               {formatINR(checkResult.min_order_paise)}
               {checkResult.estimated_delivery_minutes

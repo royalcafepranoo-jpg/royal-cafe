@@ -4,7 +4,7 @@ import { ArrowLeft, CheckCircle2, Loader2, QrCode } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { OnlinePaymentModal } from "@/components/OnlinePaymentModal";
 import { useStore } from "@/context/StoreContext";
@@ -71,6 +71,10 @@ export default function CheckoutPage() {
   const [createdAccessQuery, setCreatedAccessQuery] = useState<string>("");
   const [returningName, setReturningName] = useState<string | null>(null);
 
+  const [addressAutoFilled, setAddressAutoFilled] = useState(true);
+  const lastCheckEligibleRef = useRef<boolean>(false);
+  const matchedCorridorNameRef = useRef<string | null>(null);
+
   // Table guests: the QR already says where the food goes, so no phone needed.
   const isTableOrder = orderType === "DINE_IN" && !!qrToken;
 
@@ -81,7 +85,10 @@ export default function CheckoutPage() {
     setCustomerName((v) => v || saved.name);
     setCustomerPhone((v) => v || saved.phone);
     setCustomerEmail((v) => v || saved.email);
-    setAddressLine1((v) => v || saved.addressLine1);
+    if (saved.addressLine1) {
+      setAddressLine1((v) => v || saved.addressLine1);
+      setAddressAutoFilled(false);
+    }
     setAddressLine2((v) => v || saved.addressLine2);
     setLandmark((v) => v || saved.landmark);
     setCity((v) => v || saved.city);
@@ -100,6 +107,7 @@ export default function CheckoutPage() {
     setLandmark("");
     setCity("");
     setPincode("");
+    setAddressAutoFilled(true);
   };
 
   const idempotencyKey = useMemo(() => createIdempotencyKey(), []);
@@ -139,24 +147,52 @@ export default function CheckoutPage() {
       setDeliveryLat(lat);
       setDeliveryLng(lng);
       setDeliveryCheck(check);
+
+      const corridorName = check.eligible ? check.zone_name?.trim() || null : null;
+      lastCheckEligibleRef.current = check.eligible;
+      matchedCorridorNameRef.current = corridorName;
+
+      // Reflect the matched corridor place name ONLY when the pin falls inside an eligible corridor.
+      if (corridorName) {
+        if (addressAutoFilled) {
+          setAddressLine1(corridorName);
+        }
+        setAddressLine2((prev) =>
+          !prev.trim() || addressAutoFilled ? corridorName : prev,
+        );
+      } else if (addressAutoFilled) {
+        setAddressLine1("");
+        setAddressLine2("");
+      }
     },
-    [],
+    [addressAutoFilled],
   );
 
-  const handleAddressSuggested = useCallback((suggested: SuggestedAddress) => {
-    if (suggested.addressLine1) {
-      setAddressLine1((v) => (v.trim() ? v : suggested.addressLine1!));
-    }
-    if (suggested.addressLine2) {
-      setAddressLine2((v) => (v.trim() ? v : suggested.addressLine2!));
-    }
-    if (suggested.city) {
-      setCity((v) => (v.trim() ? v : suggested.city!));
-    }
-    if (suggested.pincode) {
-      setPincode((v) => (v.trim() ? v : suggested.pincode!));
-    }
-  }, []);
+  const handleAddressSuggested = useCallback(
+    (suggested: SuggestedAddress) => {
+      // Only suggest place details when the pin falls inside an eligible corridor.
+      if (!lastCheckEligibleRef.current) return;
+      const corridor = matchedCorridorNameRef.current;
+
+      if (addressAutoFilled && suggested.addressLine1) {
+        const line =
+          corridor && !suggested.addressLine1.toLowerCase().includes(corridor.toLowerCase())
+            ? `${suggested.addressLine1}, ${corridor}`
+            : suggested.addressLine1;
+        setAddressLine1(line);
+      }
+      if (suggested.addressLine2) {
+        setAddressLine2((v) => (v.trim() && !addressAutoFilled ? v : suggested.addressLine2!));
+      }
+      if (suggested.city) {
+        setCity((v) => (v.trim() ? v : suggested.city!));
+      }
+      if (suggested.pincode) {
+        setPincode((v) => (v.trim() ? v : suggested.pincode!));
+      }
+    },
+    [addressAutoFilled],
+  );
 
   if (items.length === 0) {
     return (
@@ -456,7 +492,10 @@ export default function CheckoutPage() {
                     required
                     minLength={3}
                     value={addressLine1}
-                    onChange={(e) => setAddressLine1(e.target.value)}
+                    onChange={(e) => {
+                      setAddressLine1(e.target.value);
+                      setAddressAutoFilled(false);
+                    }}
                     placeholder="Flat 402, Residency Block B"
                     className="mt-1 min-h-[44px] w-full rounded-lg border border-brand-border px-3 py-2 text-sm"
                   />
@@ -610,14 +649,22 @@ export default function CheckoutPage() {
                 </div>
               )}
               {orderType === "DELIVERY" && (
-                <div className="flex justify-between">
-                  <dt className="text-brand-muted">Delivery Fee</dt>
-                  <dd className="tabular-price font-medium">
-                    {deliveryCheck?.eligible
-                      ? formatINR(deliveryCheck.delivery_fee_paise)
-                      : "Select map pin"}
-                  </dd>
-                </div>
+                <>
+                  {deliveryCheck?.eligible && deliveryCheck.zone_name && (
+                    <div className="flex justify-between gap-2">
+                      <dt className="text-brand-muted">Delivery Place</dt>
+                      <dd className="font-semibold text-emerald-800">{deliveryCheck.zone_name}</dd>
+                    </div>
+                  )}
+                  <div className="flex justify-between">
+                    <dt className="text-brand-muted">Delivery Fee</dt>
+                    <dd className="tabular-price font-medium">
+                      {deliveryCheck?.eligible
+                        ? formatINR(deliveryCheck.delivery_fee_paise)
+                        : "Select map pin"}
+                    </dd>
+                  </div>
+                </>
               )}
               <div className="flex justify-between border-t border-brand-border pt-3 text-base font-bold text-brand-ink">
                 <dt>Total</dt>
