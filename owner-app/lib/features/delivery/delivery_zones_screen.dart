@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,10 +14,35 @@ import '../../models/management_models.dart';
 import '../orders/order_detail_screen.dart';
 import '../orders/orders_controller.dart';
 
-enum _ZoneMapMode { markRoad, setRestaurant, drawPolygon }
+enum _DeliveryMapMode { markPlaces, setRestaurantPin }
 
 /// Default fallback map center near Pranoo / Magga Morh, Doda when no coordinates are saved yet.
-const _kDefaultMapCenter = LatLng(33.0953, 75.6050);
+const _kDefaultMapCenter = LatLng(33.091231, 75.588394);
+
+class _PendingMarkedPlace {
+  _PendingMarkedPlace({
+    required this.id,
+    required this.point,
+    required String initialName,
+    this.checking = true,
+  }) : nameCtrl = TextEditingController(text: initialName);
+
+  final String id;
+  final LatLng point;
+  final TextEditingController nameCtrl;
+  bool checking;
+  RoadCorridorPreviewModel? preview;
+  String? error;
+
+  bool get isRoadConnected => !checking && error == null && (preview?.roadAvailable ?? false);
+}
+
+class _PlaceSearchHit {
+  const _PlaceSearchHit({required this.label, required this.point});
+
+  final String label;
+  final LatLng point;
+}
 
 class DeliveryZonesScreen extends ConsumerStatefulWidget {
   const DeliveryZonesScreen({super.key});
@@ -25,29 +53,23 @@ class DeliveryZonesScreen extends ConsumerStatefulWidget {
 
 class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
   final MapController _mapCtrl = MapController();
-
-  RestaurantConfigModel? _restaurant;
-  List<DeliveryZoneModel> _zones = const [];
-  _ZoneMapMode _mode = _ZoneMapMode.markRoad;
-
-  // Road corridor marking state
-  LatLng? _markedPoint;
-  RoadCorridorPreviewModel? _roadPreview;
-  bool _checkingRoad = false;
-  String? _roadCheckError;
-
-  // Manual polygon state
-  List<LatLng> _draftVertices = [];
-  String? _editingZoneId;
-
-  bool _loading = true;
-  bool _saving = false;
-  String? _error;
-
-  final _zoneNameCtrl = TextEditingController(text: 'Road Delivery Place');
+  final _searchCtrl = TextEditingController();
   final _feeCtrl = TextEditingController(text: '40');
   final _minOrderCtrl = TextEditingController(text: '200');
   final _etaCtrl = TextEditingController(text: '35');
+
+  RestaurantConfigModel? _restaurant;
+  List<DeliveryZoneModel> _zones = const [];
+  _DeliveryMapMode _mode = _DeliveryMapMode.markPlaces;
+
+  final List<_PendingMarkedPlace> _pendingPlaces = [];
+  int _nextPlaceSeq = 1;
+
+  List<_PlaceSearchHit> _searchResults = const [];
+  bool _searching = false;
+  bool _loading = true;
+  bool _saving = false;
+  String? _error;
 
   @override
   void initState() {
@@ -57,7 +79,10 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
 
   @override
   void dispose() {
-    _zoneNameCtrl.dispose();
+    for (final p in _pendingPlaces) {
+      p.nameCtrl.dispose();
+    }
+    _searchCtrl.dispose();
     _feeCtrl.dispose();
     _minOrderCtrl.dispose();
     _etaCtrl.dispose();
@@ -118,11 +143,11 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
       if (!mounted) return;
       await _load();
       if (!mounted) return;
-      _mapCtrl.move(point, 14);
-      setState(() => _mode = _ZoneMapMode.markRoad);
+      _mapCtrl.move(point, 13.5);
+      setState(() => _mode = _DeliveryMapMode.markPlaces);
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('Restaurant location updated! Now tap places on roads to mark delivery.'),
+          content: Text('Restaurant pin saved! Tap multiple places on roads to allow delivery.'),
           backgroundColor: AppColors.success,
         ),
       );
@@ -137,129 +162,219 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
     }
   }
 
-  Future<void> _previewRoadTo(LatLng point) async {
+  Future<void> _searchPlace() async {
+    final query = _searchCtrl.text.trim();
+    if (query.isEmpty) return;
     setState(() {
-      _markedPoint = point;
-      _roadPreview = null;
-      _roadCheckError = null;
-      _checkingRoad = true;
+      _searching = true;
+      _searchResults = const [];
     });
+    try {
+      final center = _restaurantCenter();
+      final d = 0.45;
+      final resp = await Dio().get<List<dynamic>>(
+        'https://nominatim.openstreetmap.org/search',
+        queryParameters: {
+          'q': query,
+          'format': 'json',
+          'limit': '5',
+          'countrycodes': 'in',
+          'viewbox': '${center.longitude - d},${center.latitude + d},${center.longitude + d},${center.latitude - d}',
+        },
+        options: Options(headers: {'User-Agent': 'RoyalCafeOwnerApp/1.0'}),
+      );
+      if (!mounted) return;
+      final hits = <_PlaceSearchHit>[];
+      for (final raw in resp.data ?? const []) {
+        if (raw is Map<String, dynamic>) {
+          final lat = double.tryParse('${raw['lat']}');
+          final lon = double.tryParse('${raw['lon']}');
+          final display = (raw['display_name'] as String?) ?? query;
+          if (lat != null && lon != null) {
+            final shortName = display.split(',').take(2).join(',').trim();
+            hits.add(_PlaceSearchHit(label: shortName, point: LatLng(lat, lon)));
+          }
+        }
+      }
+      setState(() {
+        _searchResults = hits;
+        _searching = false;
+      });
+      if (hits.isEmpty && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No matching place found. Tap directly on the map.')),
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _searching = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Place search unavailable right now. Tap on the map instead.')),
+      );
+    }
+  }
+
+  Future<void> _addMarkedPlace(LatLng point, {String? suggestedName}) async {
+    final seq = _nextPlaceSeq++;
+    final pending = _PendingMarkedPlace(
+      id: 'pending-$seq-${DateTime.now().microsecondsSinceEpoch}',
+      point: point,
+      initialName: suggestedName ?? 'Place $seq',
+      checking: true,
+    );
+    setState(() {
+      _pendingPlaces.add(pending);
+      _searchResults = const [];
+    });
+
+    unawaited(_checkRoadForPending(pending));
+    if (suggestedName == null) {
+      unawaited(_fillPlaceNameFromReverseGeocode(pending));
+    }
+  }
+
+  Future<void> _fillPlaceNameFromReverseGeocode(_PendingMarkedPlace pending) async {
+    try {
+      final resp = await Dio().get<Map<String, dynamic>>(
+        'https://nominatim.openstreetmap.org/reverse',
+        queryParameters: {
+          'lat': pending.point.latitude.toString(),
+          'lon': pending.point.longitude.toString(),
+          'format': 'json',
+        },
+        options: Options(headers: {'User-Agent': 'RoyalCafeOwnerApp/1.0'}),
+      );
+      if (!mounted || !_pendingPlaces.contains(pending)) return;
+      final data = resp.data;
+      final addr = data?['address'] as Map<String, dynamic>?;
+      final name = (addr?['hamlet'] ??
+              addr?['village'] ??
+              addr?['suburb'] ??
+              addr?['road'] ??
+              addr?['town'])
+          ?.toString()
+          .trim();
+      if (name != null && name.isNotEmpty && pending.nameCtrl.text.startsWith('Place ')) {
+        setState(() => pending.nameCtrl.text = name);
+      }
+    } catch (_) {
+      // Optional enrichment only.
+    }
+  }
+
+  Future<void> _checkRoadForPending(_PendingMarkedPlace pending) async {
     try {
       final resp = await ref.read(dioProvider).post(
         '/owner/delivery-zones/preview-road',
         data: {
-          'target_latitude': point.latitude,
-          'target_longitude': point.longitude,
+          'target_latitude': pending.point.latitude,
+          'target_longitude': pending.point.longitude,
           'corridor_radius_meters': 200,
         },
       );
-      if (!mounted) return;
+      if (!mounted || !_pendingPlaces.contains(pending)) return;
       final preview = RoadCorridorPreviewModel.fromJson(resp.data as Map<String, dynamic>);
       setState(() {
-        _roadPreview = preview;
-        _checkingRoad = false;
-        if (preview.estimatedTravelMinutes != null) {
-          _etaCtrl.text = '${preview.estimatedTravelMinutes}';
-        }
+        pending.preview = preview;
+        pending.checking = false;
+        pending.error = preview.roadAvailable
+            ? null
+            : (preview.reason ?? 'No drivable road connects from the restaurant to this place.');
       });
-    } catch (e) {
-      if (!mounted) return;
+    } on DioException catch (e) {
+      if (!mounted || !_pendingPlaces.contains(pending)) return;
+      final code = e.response?.statusCode;
       setState(() {
-        _checkingRoad = false;
-        _roadCheckError = extractApiError(e);
+        pending.checking = false;
+        pending.error = code == 404
+            ? 'Backend needs redeploy on Render before road connectivity checks can run.'
+            : extractApiError(e);
+      });
+    } catch (e) {
+      if (!mounted || !_pendingPlaces.contains(pending)) return;
+      setState(() {
+        pending.checking = false;
+        pending.error = extractApiError(e);
       });
     }
   }
 
-  Future<void> _saveRoadCorridor() async {
-    final point = _markedPoint;
-    final preview = _roadPreview;
-    if (point == null || preview == null || !preview.roadAvailable) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Tap a place on the map with an available road first.')),
-      );
-      return;
-    }
-
-    setState(() => _saving = true);
-    try {
-      final feePaise = ((double.tryParse(_feeCtrl.text.trim()) ?? 0) * 100).round();
-      final minOrderPaise = ((double.tryParse(_minOrderCtrl.text.trim()) ?? 0) * 100).round();
-      final etaMins = int.tryParse(_etaCtrl.text.trim()) ?? preview.estimatedTravelMinutes ?? 35;
-
-      await ref.read(dioProvider).post(
-        '/owner/delivery-zones/road-corridor',
-        data: {
-          'name': _zoneNameCtrl.text.trim().isEmpty
-              ? 'Road Stop ${_zones.length + 1}'
-              : _zoneNameCtrl.text.trim(),
-          'target_latitude': point.latitude,
-          'target_longitude': point.longitude,
-          'corridor_radius_meters': 200,
-          'delivery_fee_paise': feePaise,
-          'min_order_paise': minOrderPaise,
-          'estimated_delivery_minutes': etaMins,
-        },
-      );
-      if (!mounted) return;
-      _clearDraft();
-      _zoneNameCtrl.text = 'Road Stop ${_zones.length + 2}';
-      await _load();
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Marked place saved (covers road + 200m around road).'),
-            backgroundColor: AppColors.success,
-          ),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(extractApiError(e)), backgroundColor: AppColors.danger),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _saving = false);
-    }
+  void _removePendingPlace(_PendingMarkedPlace pending) {
+    setState(() {
+      _pendingPlaces.remove(pending);
+      pending.nameCtrl.dispose();
+    });
   }
 
-  Future<void> _saveDraftPolygon() async {
-    if (_draftVertices.length < 3) {
+  void _clearPendingPlaces() {
+    setState(() {
+      for (final p in _pendingPlaces) {
+        p.nameCtrl.dispose();
+      }
+      _pendingPlaces.clear();
+    });
+  }
+
+  Future<void> _saveConnectedPlaces() async {
+    final ready = _pendingPlaces.where((p) => p.isRoadConnected).toList();
+    if (ready.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Tap at least 3 points on the map to form a delivery polygon.')),
+        const SnackBar(
+          content: Text('Mark at least one place that has an available road connection.'),
+        ),
       );
       return;
     }
-    setState(() => _saving = true);
-    try {
-      final feePaise = ((double.tryParse(_feeCtrl.text.trim()) ?? 0) * 100).round();
-      final minOrderPaise = ((double.tryParse(_minOrderCtrl.text.trim()) ?? 0) * 100).round();
-      final etaMins = int.tryParse(_etaCtrl.text.trim()) ?? 35;
 
-      final payload = {
-        'name': _zoneNameCtrl.text.trim().isEmpty ? 'Delivery Zone' : _zoneNameCtrl.text.trim(),
-        'boundary': DeliveryZoneModel.toGeoJsonPolygon(_draftVertices),
-        'delivery_fee_paise': feePaise,
-        'min_order_paise': minOrderPaise,
-        'estimated_delivery_minutes': etaMins,
-      };
-      final dio = ref.read(dioProvider);
-      if (_editingZoneId == null) {
-        await dio.post('/owner/delivery-zones', data: payload);
-      } else {
-        await dio.patch('/owner/delivery-zones/$_editingZoneId', data: payload);
-      }
-      _clearDraft();
-      await _load();
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text(extractApiError(e)), backgroundColor: AppColors.danger),
+    setState(() => _saving = true);
+    final dio = ref.read(dioProvider);
+    final feePaise = ((double.tryParse(_feeCtrl.text.trim()) ?? 0) * 100).round();
+    final minOrderPaise = ((double.tryParse(_minOrderCtrl.text.trim()) ?? 0) * 100).round();
+    final fallbackEta = int.tryParse(_etaCtrl.text.trim());
+
+    int savedCount = 0;
+    String? firstError;
+
+    for (final p in ready) {
+      try {
+        await dio.post(
+          '/owner/delivery-zones/road-corridor',
+          data: {
+            'name': p.nameCtrl.text.trim().isEmpty ? 'Delivery Road Place' : p.nameCtrl.text.trim(),
+            'target_latitude': p.point.latitude,
+            'target_longitude': p.point.longitude,
+            'corridor_radius_meters': 200,
+            'delivery_fee_paise': feePaise,
+            'min_order_paise': minOrderPaise,
+            'estimated_delivery_minutes':
+                p.preview?.estimatedTravelMinutes ?? fallbackEta ?? 35,
+          },
         );
+        savedCount++;
+      } catch (e) {
+        firstError ??= extractApiError(e);
       }
-    } finally {
-      if (mounted) setState(() => _saving = false);
+    }
+
+    if (!mounted) return;
+    setState(() => _saving = false);
+
+    if (savedCount > 0) {
+      _clearPendingPlaces();
+      await _load();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Saved $savedCount road ${savedCount == 1 ? 'place' : 'places'} (covers road + 200m around road).',
+          ),
+          backgroundColor: AppColors.success,
+        ),
+      );
+    } else if (firstError != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(firstError), backgroundColor: AppColors.danger),
+      );
     }
   }
 
@@ -308,16 +423,14 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
     final confirmed = await showConfirmDialog(
       context,
       title: 'Delete ${zone.name}?',
-      message: 'Customers in this area will no longer be able to order delivery. '
+      message: 'Customers on this route will no longer be able to order delivery. '
           'This cannot be undone.',
-      confirmLabel: 'Delete Zone',
+      confirmLabel: 'Delete',
       destructive: true,
     );
     if (!confirmed) return;
-    final id = zone.id;
     try {
-      await ref.read(dioProvider).delete('/owner/delivery-zones/$id');
-      if (_editingZoneId == id) _clearDraft();
+      await ref.read(dioProvider).delete('/owner/delivery-zones/${zone.id}');
       await _load();
     } catch (e) {
       if (mounted) {
@@ -326,28 +439,6 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
         );
       }
     }
-  }
-
-  void _startEditZone(DeliveryZoneModel z) {
-    setState(() {
-      _mode = _ZoneMapMode.drawPolygon;
-      _editingZoneId = z.id;
-      _draftVertices = List<LatLng>.from(z.vertices);
-      _zoneNameCtrl.text = z.name;
-      _feeCtrl.text = (z.deliveryFeePaise / 100).toStringAsFixed(0);
-      _minOrderCtrl.text = (z.minOrderPaise / 100).toStringAsFixed(0);
-      _etaCtrl.text = '${z.estimatedDeliveryMinutes ?? 35}';
-    });
-  }
-
-  void _clearDraft() {
-    setState(() {
-      _editingZoneId = null;
-      _draftVertices = [];
-      _markedPoint = null;
-      _roadPreview = null;
-      _roadCheckError = null;
-    });
   }
 
   Future<void> _showCoordinatesDialog() async {
@@ -374,7 +465,7 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
               controller: ctrl,
               decoration: const InputDecoration(
                 labelText: 'Coordinates or Maps URL',
-                hintText: '33.095300, 75.605000',
+                hintText: '33.091231, 75.588394',
               ),
             ),
           ],
@@ -393,7 +484,7 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Could not read coordinates. Use "lat, lng" e.g. 33.0953, 75.6050'),
+            content: Text('Could not read coordinates. Use "lat, lng" e.g. 33.091231, 75.588394'),
             backgroundColor: AppColors.danger,
           ),
         );
@@ -415,6 +506,11 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
     return LatLng(lat, lng);
   }
 
+  LatLng _restaurantCenter() => LatLng(
+        _restaurant?.latitude ?? _kDefaultMapCenter.latitude,
+        _restaurant?.longitude ?? _kDefaultMapCenter.longitude,
+      );
+
   String _formatDistance(int? meters) {
     if (meters == null || meters <= 0) return 'Road checked';
     if (meters >= 1000) return '${(meters / 1000).toStringAsFixed(1)} km';
@@ -430,10 +526,8 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final center = LatLng(
-      _restaurant?.latitude ?? _kDefaultMapCenter.latitude,
-      _restaurant?.longitude ?? _kDefaultMapCenter.longitude,
-    );
+    final center = _restaurantCenter();
+    final connectedCount = _pendingPlaces.where((p) => p.isRoadConnected).length;
     final deliveryOrders = ref
         .watch(ordersControllerProvider)
         .orders
@@ -444,10 +538,10 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
       length: 2,
       child: Scaffold(
         appBar: AppBar(
-          title: const Text('Delivery Management'),
+          title: const Text('Delivery Areas'),
           bottom: const TabBar(
             tabs: [
-              Tab(text: 'Road & Zones Map'),
+              Tab(text: 'Road Places Map'),
               Tab(text: 'Delivery Orders'),
             ],
           ),
@@ -511,32 +605,85 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                             ),
                           ),
                           const SizedBox(height: 10),
-                          SegmentedButton<_ZoneMapMode>(
+                          SegmentedButton<_DeliveryMapMode>(
                             segments: const [
                               ButtonSegment(
-                                value: _ZoneMapMode.markRoad,
-                                icon: Icon(Icons.alt_route_rounded, size: 16),
-                                label: Text('Road Place'),
+                                value: _DeliveryMapMode.markPlaces,
+                                icon: Icon(Icons.add_location_alt_outlined, size: 16),
+                                label: Text('Mark Road Places'),
                               ),
                               ButtonSegment(
-                                value: _ZoneMapMode.setRestaurant,
+                                value: _DeliveryMapMode.setRestaurantPin,
                                 icon: Icon(Icons.my_location_rounded, size: 16),
-                                label: Text('Shop Pin'),
-                              ),
-                              ButtonSegment(
-                                value: _ZoneMapMode.drawPolygon,
-                                icon: Icon(Icons.polyline_outlined, size: 16),
-                                label: Text('Polygon'),
+                                label: Text('Move Shop Pin'),
                               ),
                             ],
                             selected: {_mode},
                             onSelectionChanged: (sel) {
-                              setState(() {
-                                _mode = sel.first;
-                                _clearDraft();
-                              });
+                              setState(() => _mode = sel.first);
                             },
                           ),
+                          if (_mode == _DeliveryMapMode.markPlaces) ...[
+                            const SizedBox(height: 10),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: TextField(
+                                    controller: _searchCtrl,
+                                    onSubmitted: (_) => _searchPlace(),
+                                    decoration: const InputDecoration(
+                                      hintText: 'Search village / road / landmark (e.g. Malnai)',
+                                      prefixIcon: Icon(Icons.search, size: 20),
+                                      isDense: true,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                FilledButton(
+                                  style: FilledButton.styleFrom(
+                                    minimumSize: const Size(0, 48),
+                                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                                  ),
+                                  onPressed: _searching ? null : _searchPlace,
+                                  child: _searching
+                                      ? const SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(
+                                              strokeWidth: 2, color: Colors.white),
+                                        )
+                                      : const Text('Find'),
+                                ),
+                              ],
+                            ),
+                            if (_searchResults.isNotEmpty) ...[
+                              const SizedBox(height: 6),
+                              Card(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    for (final hit in _searchResults)
+                                      ListTile(
+                                        dense: true,
+                                        leading: const Icon(Icons.place_outlined,
+                                            color: AppColors.info, size: 18),
+                                        title: Text(hit.label,
+                                            style: const TextStyle(fontSize: 13)),
+                                        trailing: const Text('Add Place',
+                                            style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                                color: AppColors.info)),
+                                        onTap: () {
+                                          _mapCtrl.move(hit.point, 13.5);
+                                          _addMarkedPlace(hit.point, suggestedName: hit.label);
+                                        },
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ],
                           const SizedBox(height: 10),
                           ClipRRect(
                             borderRadius: BorderRadius.circular(14),
@@ -548,12 +695,10 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                                   initialCenter: center,
                                   initialZoom: 13.5,
                                   onTap: (_, latLng) {
-                                    if (_mode == _ZoneMapMode.markRoad) {
-                                      _previewRoadTo(latLng);
-                                    } else if (_mode == _ZoneMapMode.setRestaurant) {
-                                      _saveRestaurantLocation(latLng);
+                                    if (_mode == _DeliveryMapMode.markPlaces) {
+                                      _addMarkedPlace(latLng);
                                     } else {
-                                      setState(() => _draftVertices = [..._draftVertices, latLng]);
+                                      _saveRestaurantLocation(latLng);
                                     }
                                   },
                                 ),
@@ -564,16 +709,12 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                                   ),
                                   PolygonLayer(
                                     polygons: [
-                                      ..._zones
-                                          .where((z) => z.id != _editingZoneId && z.vertices.length >= 3)
-                                          .map((z) {
+                                      ..._zones.where((z) => z.vertices.length >= 3).map((z) {
                                         final color = !z.roadAvailable
                                             ? AppColors.danger
                                             : !z.isActive
                                                 ? AppColors.muted
-                                                : z.isRoadCorridor
-                                                    ? AppColors.success
-                                                    : AppColors.info;
+                                                : AppColors.success;
                                         return Polygon(
                                           points: z.vertices,
                                           color: color.withAlpha(42),
@@ -581,22 +722,18 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                                           borderStrokeWidth: 2,
                                         );
                                       }),
-                                      if (_roadPreview != null &&
-                                          _roadPreview!.roadAvailable &&
-                                          _roadPreview!.boundaryVertices.length >= 3)
-                                        Polygon(
-                                          points: _roadPreview!.boundaryVertices,
-                                          color: AppColors.info.withAlpha(56),
-                                          borderColor: AppColors.info,
-                                          borderStrokeWidth: 2.5,
-                                        ),
-                                      if (_draftVertices.length >= 3)
-                                        Polygon(
-                                          points: _draftVertices,
-                                          color: AppColors.accent.withAlpha(64),
-                                          borderColor: AppColors.accent,
-                                          borderStrokeWidth: 2.5,
-                                        ),
+                                      ..._pendingPlaces
+                                          .where((p) =>
+                                              p.isRoadConnected &&
+                                              (p.preview?.boundaryVertices.length ?? 0) >= 3)
+                                          .map(
+                                            (p) => Polygon(
+                                              points: p.preview!.boundaryVertices,
+                                              color: AppColors.info.withAlpha(50),
+                                              borderColor: AppColors.info,
+                                              borderStrokeWidth: 2.5,
+                                            ),
+                                          ),
                                     ],
                                   ),
                                   PolylineLayer(
@@ -613,14 +750,17 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                                               strokeWidth: 4,
                                             ),
                                           ),
-                                      if (_roadPreview != null &&
-                                          _roadPreview!.roadAvailable &&
-                                          _roadPreview!.routeCoordinates.length >= 2)
-                                        Polyline(
-                                          points: _roadPreview!.routeCoordinates,
-                                          color: AppColors.info,
-                                          strokeWidth: 4.5,
-                                        ),
+                                      ..._pendingPlaces
+                                          .where((p) =>
+                                              p.isRoadConnected &&
+                                              (p.preview?.routeCoordinates.length ?? 0) >= 2)
+                                          .map(
+                                            (p) => Polyline(
+                                              points: p.preview!.routeCoordinates,
+                                              color: AppColors.info,
+                                              strokeWidth: 4.5,
+                                            ),
+                                          ),
                                     ],
                                   ),
                                   MarkerLayer(
@@ -662,53 +802,39 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                                               ),
                                             ),
                                           ),
-                                      if (_markedPoint != null)
-                                        Marker(
-                                          point: _markedPoint!,
-                                          width: 30,
-                                          height: 30,
-                                          child: Container(
-                                            decoration: BoxDecoration(
-                                              color: _roadPreview?.roadAvailable == false
-                                                  ? AppColors.danger
-                                                  : AppColors.info,
-                                              shape: BoxShape.circle,
-                                              border: Border.all(color: Colors.white, width: 2.5),
-                                            ),
-                                            child: const Icon(Icons.flag_rounded,
-                                                color: Colors.white, size: 15),
-                                          ),
-                                        ),
-                                      ..._draftVertices.asMap().entries.map(
-                                            (entry) => Marker(
-                                              point: entry.value,
-                                              width: 24,
-                                              height: 24,
-                                              child: GestureDetector(
-                                                onTap: () {
-                                                  setState(() {
-                                                    _draftVertices.removeAt(entry.key);
-                                                  });
-                                                },
-                                                child: Container(
-                                                  decoration: BoxDecoration(
-                                                    color: AppColors.accent,
-                                                    shape: BoxShape.circle,
-                                                    border: Border.all(color: Colors.white, width: 2),
-                                                  ),
-                                                  alignment: Alignment.center,
-                                                  child: Text(
-                                                    '${entry.key + 1}',
-                                                    style: const TextStyle(
-                                                      color: Colors.white,
-                                                      fontSize: 10,
-                                                      fontWeight: FontWeight.w700,
-                                                    ),
-                                                  ),
+                                      ..._pendingPlaces.asMap().entries.map((entry) {
+                                        final idx = entry.key;
+                                        final p = entry.value;
+                                        final pinColor = p.checking
+                                            ? AppColors.accent
+                                            : p.isRoadConnected
+                                                ? AppColors.info
+                                                : AppColors.danger;
+                                        return Marker(
+                                          point: p.point,
+                                          width: 28,
+                                          height: 28,
+                                          child: GestureDetector(
+                                            onTap: () => _removePendingPlace(p),
+                                            child: Container(
+                                              decoration: BoxDecoration(
+                                                color: pinColor,
+                                                shape: BoxShape.circle,
+                                                border: Border.all(color: Colors.white, width: 2),
+                                              ),
+                                              alignment: Alignment.center,
+                                              child: Text(
+                                                '${idx + 1}',
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 11,
+                                                  fontWeight: FontWeight.w800,
                                                 ),
                                               ),
                                             ),
                                           ),
+                                        );
+                                      }),
                                     ],
                                   ),
                                 ],
@@ -716,134 +842,96 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                             ),
                           ),
                           const SizedBox(height: 8),
-                          if (_mode == _ZoneMapMode.setRestaurant)
+                          if (_mode == _DeliveryMapMode.setRestaurantPin)
                             const Text(
-                              'Tap your exact restaurant spot on the map (or tap "Edit Coords" above) to move the restaurant base pin.',
-                              style: TextStyle(fontSize: 12, color: AppColors.info, fontWeight: FontWeight.w600),
+                              'Tap your exact shop location on the map (or tap "Edit Coords") to set the restaurant starting pin.',
+                              style: TextStyle(
+                                  fontSize: 12, color: AppColors.info, fontWeight: FontWeight.w600),
                             )
-                          else if (_mode == _ZoneMapMode.markRoad) ...[
+                          else ...[
                             const Text(
-                              'Tap any destination place on a road. Customers along that road and within 200 m around it can order — only if a road connects.',
+                              'Tap multiple delivery places on the map (or search above). Every connected road and 200 m around that road will accept orders.',
                               style: TextStyle(fontSize: 12, color: AppColors.muted),
                             ),
-                            if (_checkingRoad) ...[
-                              const SizedBox(height: 8),
-                              const Row(
+                            if (_pendingPlaces.isNotEmpty) ...[
+                              const SizedBox(height: 12),
+                              Row(
+                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
                                 children: [
-                                  SizedBox(
-                                    width: 16,
-                                    height: 16,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  Text(
+                                    'Selected Places (${_pendingPlaces.length})',
+                                    style: const TextStyle(
+                                        fontSize: 14, fontWeight: FontWeight.w700),
                                   ),
-                                  SizedBox(width: 8),
-                                  Text('Checking road connection from restaurant...',
-                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+                                  TextButton(
+                                    onPressed: _saving ? null : _clearPendingPlaces,
+                                    child: const Text('Clear All'),
+                                  ),
                                 ],
                               ),
-                            ] else if (_roadCheckError != null) ...[
+                              for (var i = 0; i < _pendingPlaces.length; i++)
+                                _PendingPlaceCard(
+                                  index: i + 1,
+                                  pending: _pendingPlaces[i],
+                                  distanceLabel: _formatDistance(
+                                      _pendingPlaces[i].preview?.roadDistanceMeters),
+                                  onRemove: () => _removePendingPlace(_pendingPlaces[i]),
+                                ),
                               const SizedBox(height: 8),
-                              _StatusNotice(
-                                text: _roadCheckError!,
-                                ok: false,
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _feeCtrl,
+                                      keyboardType: TextInputType.number,
+                                      decoration:
+                                          const InputDecoration(labelText: 'Delivery Fee (₹)'),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: TextField(
+                                      controller: _minOrderCtrl,
+                                      keyboardType: TextInputType.number,
+                                      decoration: const InputDecoration(labelText: 'Min Order (₹)'),
+                                    ),
+                                  ),
+                                ],
                               ),
-                            ] else if (_roadPreview != null) ...[
-                              const SizedBox(height: 8),
-                              _StatusNotice(
-                                ok: _roadPreview!.roadAvailable,
-                                text: _roadPreview!.roadAvailable
-                                    ? 'Road available · ${_formatDistance(_roadPreview!.roadDistanceMeters)} '
-                                        '(~${_roadPreview!.estimatedTravelMinutes ?? 20} min) · Covers road & 200m buffer'
-                                    : (_roadPreview!.reason ??
-                                        'No drivable road connects the restaurant to this spot.'),
+                              const SizedBox(height: 10),
+                              TextField(
+                                controller: _etaCtrl,
+                                keyboardType: TextInputType.number,
+                                decoration:
+                                    const InputDecoration(labelText: 'Fallback Delivery ETA (mins)'),
+                              ),
+                              const SizedBox(height: 12),
+                              FilledButton.icon(
+                                onPressed:
+                                    _saving || connectedCount == 0 ? null : _saveConnectedPlaces,
+                                icon: _saving
+                                    ? const SizedBox(
+                                        width: 18,
+                                        height: 18,
+                                        child: CircularProgressIndicator(
+                                            strokeWidth: 2, color: Colors.white),
+                                      )
+                                    : const Icon(Icons.add_road_rounded),
+                                label: Text(
+                                  connectedCount > 0
+                                      ? 'Save $connectedCount Connected ${connectedCount == 1 ? 'Place' : 'Places'} (+200m Road)'
+                                      : 'Waiting for connected road place...',
+                                ),
                               ),
                             ],
-                          ] else ...[
-                            Text(
-                              'Tap map to add boundary points (${_draftVertices.length} points). Tap a numbered pin to remove it.',
-                              style: const TextStyle(fontSize: 12, color: AppColors.muted),
-                            ),
-                            const SizedBox(height: 8),
-                            Row(
-                              children: [
-                                OutlinedButton(
-                                  onPressed: _draftVertices.isEmpty
-                                      ? null
-                                      : () => setState(() => _draftVertices.removeLast()),
-                                  child: const Text('Undo Point'),
-                                ),
-                                const SizedBox(width: 8),
-                                OutlinedButton(
-                                  onPressed: _draftVertices.isEmpty && _editingZoneId == null
-                                      ? null
-                                      : _clearDraft,
-                                  child: const Text('Clear'),
-                                ),
-                              ],
-                            ),
-                          ],
-                          if (_mode != _ZoneMapMode.setRestaurant) ...[
-                            const SizedBox(height: 12),
-                            TextField(
-                              controller: _zoneNameCtrl,
-                              decoration: InputDecoration(
-                                labelText: _mode == _ZoneMapMode.markRoad
-                                    ? 'Place / Road Name (e.g. Malnai Road)'
-                                    : 'Zone Name',
-                              ),
-                            ),
-                            const SizedBox(height: 10),
-                            Row(
-                              children: [
-                                Expanded(
-                                  child: TextField(
-                                    controller: _feeCtrl,
-                                    keyboardType: TextInputType.number,
-                                    decoration: const InputDecoration(labelText: 'Delivery Fee (₹)'),
-                                  ),
-                                ),
-                                const SizedBox(width: 10),
-                                Expanded(
-                                  child: TextField(
-                                    controller: _minOrderCtrl,
-                                    keyboardType: TextInputType.number,
-                                    decoration: const InputDecoration(labelText: 'Min Order (₹)'),
-                                  ),
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: 10),
-                            TextField(
-                              controller: _etaCtrl,
-                              keyboardType: TextInputType.number,
-                              decoration: const InputDecoration(labelText: 'Est. Delivery (mins)'),
-                            ),
-                            const SizedBox(height: 12),
-                            if (_mode == _ZoneMapMode.markRoad)
-                              FilledButton.icon(
-                                onPressed: _saving ||
-                                        _checkingRoad ||
-                                        _roadPreview == null ||
-                                        !_roadPreview!.roadAvailable
-                                    ? null
-                                    : _saveRoadCorridor,
-                                icon: const Icon(Icons.add_road_rounded),
-                                label: const Text('Save Marked Road Place (200m)'),
-                              )
-                            else
-                              FilledButton(
-                                onPressed: _saving ? null : _saveDraftPolygon,
-                                child: Text(_editingZoneId == null
-                                    ? 'Save Delivery Polygon'
-                                    : 'Update Delivery Polygon'),
-                              ),
                           ],
                           const SizedBox(height: 20),
-                          const Text('Marked Places & Delivery Zones',
+                          const Text('Saved Delivery Places',
                               style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
                           const SizedBox(height: 8),
                           if (_zones.isEmpty)
                             const Text(
-                              'No delivery places marked yet. Tap a road destination on the map above to add one.',
+                              'No delivery places saved yet. Tap or search places on the map above.',
                               style: TextStyle(fontSize: 13, color: AppColors.muted),
                             ),
                           ..._zones.map(
@@ -882,7 +970,7 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                                                         ? (z.roadAvailable
                                                             ? 'Road OK · ${z.corridorRadiusMeters ?? 200}m'
                                                             : 'No Road')
-                                                        : 'Polygon',
+                                                        : 'Area',
                                                     style: TextStyle(
                                                       fontSize: 11,
                                                       fontWeight: FontWeight.w700,
@@ -900,7 +988,7 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                                             Text(
                                               z.isRoadCorridor
                                                   ? 'Fee ${formatInr(z.deliveryFeePaise)} · Min ${formatInr(z.minOrderPaise)} · ${_formatDistance(z.roadDistanceMeters)}'
-                                                  : 'Fee ${formatInr(z.deliveryFeePaise)} · Min ${formatInr(z.minOrderPaise)} · ${z.vertices.length} pts',
+                                                  : 'Fee ${formatInr(z.deliveryFeePaise)} · Min ${formatInr(z.minOrderPaise)}',
                                               style: const TextStyle(
                                                   fontSize: 12, color: AppColors.muted),
                                             ),
@@ -916,17 +1004,11 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
                                           icon: const Icon(Icons.sync_rounded),
                                           tooltip: 'Re-check road availability',
                                           onPressed: () => _refreshZoneRoad(z),
-                                        )
-                                      else
-                                        IconButton(
-                                          icon: const Icon(Icons.edit_outlined),
-                                          tooltip: 'Edit zone',
-                                          onPressed: () => _startEditZone(z),
                                         ),
                                       IconButton(
                                         icon: const Icon(Icons.delete_outline,
                                             color: AppColors.danger),
-                                        tooltip: 'Delete zone',
+                                        tooltip: 'Delete place',
                                         onPressed: () => _deleteZone(z),
                                       ),
                                     ],
@@ -972,42 +1054,102 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
   }
 }
 
-class _StatusNotice extends StatelessWidget {
-  const _StatusNotice({required this.text, required this.ok});
+class _PendingPlaceCard extends StatelessWidget {
+  const _PendingPlaceCard({
+    required this.index,
+    required this.pending,
+    required this.distanceLabel,
+    required this.onRemove,
+  });
 
-  final String text;
-  final bool ok;
+  final int index;
+  final _PendingMarkedPlace pending;
+  final String distanceLabel;
+  final VoidCallback onRemove;
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: ok ? const Color(0xFFECFDF5) : const Color(0xFFFEF2F2),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
-          color: ok ? const Color(0xFFA7F3D0) : const Color(0xFFFECACA),
-        ),
-      ),
-      child: Row(
-        children: [
-          Icon(
-            ok ? Icons.check_circle_outline : Icons.warning_amber_rounded,
-            size: 18,
-            color: ok ? AppColors.success : AppColors.danger,
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Text(
-              text,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: ok ? const Color(0xFF065F46) : AppColors.danger,
+    final ok = pending.isRoadConnected;
+    final checking = pending.checking;
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Card(
+        color: checking
+            ? Colors.white
+            : ok
+                ? const Color(0xFFF0FDF4)
+                : const Color(0xFFFEF2F2),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  CircleAvatar(
+                    radius: 12,
+                    backgroundColor: checking
+                        ? AppColors.accent
+                        : ok
+                            ? AppColors.info
+                            : AppColors.danger,
+                    child: Text(
+                      '$index',
+                      style: const TextStyle(
+                          color: Colors.white, fontSize: 11, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: TextField(
+                      controller: pending.nameCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Place Name',
+                        isDense: true,
+                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, size: 18),
+                    tooltip: 'Remove marked place',
+                    onPressed: onRemove,
+                  ),
+                ],
               ),
-            ),
+              const SizedBox(height: 6),
+              if (checking)
+                const Row(
+                  children: [
+                    SizedBox(
+                        width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2)),
+                    SizedBox(width: 8),
+                    Text('Checking road connectivity from restaurant...',
+                        style: TextStyle(fontSize: 12)),
+                  ],
+                )
+              else if (ok)
+                Text(
+                  'Road connected · $distanceLabel (~${pending.preview?.estimatedTravelMinutes ?? 20} min) · Covers road & 200m buffer',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF065F46),
+                  ),
+                )
+              else
+                Text(
+                  pending.error ?? 'No road available to this place.',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: AppColors.danger,
+                  ),
+                ),
+            ],
           ),
-        ],
+        ),
       ),
     );
   }
