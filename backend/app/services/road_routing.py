@@ -200,6 +200,27 @@ def _haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> flo
     return 2 * r * math.asin(min(1.0, math.sqrt(a)))
 
 
+# Verified settlement centers (GeoNames / Wikipedia) around Pranoo, Doda, and Bhaderwah
+# where OpenStreetMap lacks or mislabels rural village nodes (e.g. Bhalra vs Nagni).
+_LOCAL_VILLAGE_CENTERS: tuple[tuple[str, float, float], ...] = (
+    ("Bhalra", 33.02546, 75.69309),
+    ("Kapra", 33.01772, 75.69885),
+    ("Darodu", 33.02337, 75.65684),
+    ("Dranga", 33.01673, 75.67095),
+    ("Monda", 33.01688, 75.67027),
+    ("Chiralla", 33.04167, 75.67778),
+    ("Gatha", 33.00084, 75.70282),
+    ("Chinta", 33.01737, 75.72716),
+    ("Malnai", 33.08988, 75.58997),
+    ("Talao", 33.09940, 75.60195),
+    ("Kukrasu", 33.11846, 75.60555),
+    ("Bhaderwah", 32.97941, 75.71723),
+    ("Doda", 33.14916, 75.54746),
+    ("Jai", 33.02614, 75.77302),
+    ("Thanala", 32.92580, 75.77036),
+)
+
+
 def resolve_place_name_at_coords(
     lat: float,
     lng: float,
@@ -208,15 +229,24 @@ def resolve_place_name_at_coords(
 ) -> str | None:
     """Resolve the closest settlement/village/locality name at ``(lat, lng)``.
 
-    Queries OpenStreetMap Overpass place nodes first and picks the physically
-    closest settlement by Haversine distance so intermediate villages along a
-    highway corridor (e.g. Bhalra on the Kapra road) keep their own name.
-    Falls back to Nominatim reverse-geocoding (zoom=14) if Overpass yields none.
+    Checks verified local settlement coordinates first (within 1.2 km), then
+    OpenStreetMap Overpass place features (nodes/ways/relations) sorted by
+    Haversine distance, then Nominatim reverse-geocoding.
     """
+    nearest_local_name: str | None = None
+    nearest_local_dist = float("inf")
+    for name, vlat, vlng in _LOCAL_VILLAGE_CENTERS:
+        dist = _haversine_meters(lat, lng, vlat, vlng)
+        if dist <= 1200.0 and dist < nearest_local_dist:
+            nearest_local_dist = dist
+            nearest_local_name = name
+    if nearest_local_name is not None:
+        return nearest_local_name
+
     overpass_query = (
         "[out:json][timeout:3];"
-        'node["place"~"^(city|town|village|hamlet|suburb|locality|neighbourhood)$"]["name"]'
-        f"(around:1800,{lat:.6f},{lng:.6f});out body;"
+        'nwr["place"~"^(city|town|village|hamlet|suburb|locality|neighbourhood)$"]["name"]'
+        f"(around:1800,{lat:.6f},{lng:.6f});out center;"
     )
     try:
         with httpx.Client(timeout=timeout_seconds) as client:
@@ -240,8 +270,9 @@ def resolve_place_name_at_coords(
             for el in elements:
                 tags = el.get("tags") or {}
                 name = str(tags.get("name") or "").strip()
-                elat = el.get("lat")
-                elng = el.get("lon")
+                center = el.get("center") or {}
+                elat = el.get("lat") if el.get("lat") is not None else center.get("lat")
+                elng = el.get("lon") if el.get("lon") is not None else center.get("lon")
                 if not name or elat is None or elng is None:
                     continue
                 dist = _haversine_meters(lat, lng, float(elat), float(elng))
@@ -264,7 +295,7 @@ def resolve_place_name_at_coords(
                     "lat": f"{lat:.6f}",
                     "lon": f"{lng:.6f}",
                     "format": "json",
-                    "zoom": "14",
+                    "zoom": "16",
                     "addressdetails": "1",
                 },
                 headers={"User-Agent": "RoyalCafeDelivery/1.0"},

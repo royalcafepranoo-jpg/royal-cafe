@@ -420,3 +420,9 @@ def test_hilly_road_corridor_preview_create_200m_buffer_and_road_availability(
     )
     assert after_close.status_code == 200
     assert after_close.json()["eligible"] is False
+
+
+def test_bhalra_pin_resolves_to_bhalra_not_kapra_or_nagni() -> None:
+    from app.services.road_routing import resolve_place_name_at_coords
+
+    assert resolve_place_name_at_coords(33.02862, 75.68854) == "Bhalra"

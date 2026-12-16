@@ -192,8 +192,8 @@ export default function CheckoutPage() {
       if (addressAutoFilled && bestPlace) {
         setAddressLine1(bestPlace);
       }
-      if (suggested.addressLine2 && suggested.addressLine2 !== bestPlace) {
-        setAddressLine2((v) => (v.trim() && !addressAutoFilled ? v : suggested.addressLine2!));
+      if (suggested.addressLine2 && suggested.addressLine2 !== bestPlace && addressAutoFilled) {
+        setAddressLine2(suggested.addressLine2);
       }
       if (suggested.city) {
         setCity((v) => (v.trim() ? v : suggested.city!));

@@ -198,6 +198,35 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
           }
         }
       }
+      if (hits.isEmpty) {
+        final geoResp = await Dio().get<Map<String, dynamic>>(
+          'https://geocoding-api.open-meteo.com/v1/search',
+          queryParameters: {
+            'name': query,
+            'count': '5',
+            'language': 'en',
+            'format': 'json',
+          },
+        );
+        final results = geoResp.data?['results'] as List<dynamic>? ?? const [];
+        for (final raw in results) {
+          if (raw is Map<String, dynamic> && raw['country_code'] == 'IN') {
+            final lat = (raw['latitude'] as num?)?.toDouble();
+            final lon = (raw['longitude'] as num?)?.toDouble();
+            final name = raw['name'] as String? ?? query;
+            final district = raw['admin2'] as String?;
+            if (lat != null && lon != null) {
+              hits.add(
+                _PlaceSearchHit(
+                  label: district != null ? '$name, $district' : name,
+                  point: LatLng(lat, lon),
+                ),
+              );
+            }
+          }
+        }
+      }
+      if (!mounted) return;
       setState(() {
         _searchResults = hits;
         _searching = false;

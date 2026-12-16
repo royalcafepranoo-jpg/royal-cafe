@@ -77,29 +77,35 @@ export default function DeliveryMapPicker({
           addressdetails: "1",
         }).toString();
         const res = await fetch(`https://nominatim.openstreetmap.org/reverse?${qs}`);
-        if (!res.ok) return;
+        if (!res.ok) {
+          if (preferredPlace) onAddressSuggested({ addressLine1: preferredPlace });
+          return;
+        }
         const data = (await res.json()) as {
           display_name?: string;
           address?: Record<string, string | undefined>;
         };
-        const addr = data.address;
-        if (!addr) return;
+        const addr = data.address ?? {};
+        // Always prefer the server/search resolved settlement (e.g. "Bhalra")
+        // rather than letting OSM reverse-geocode replace it with a wrong hamlet like "Nagni".
         const settlement =
-          preferredPlace ||
+          preferredPlace?.trim() ||
           addr.village ||
           addr.town ||
           addr.hamlet ||
-          addr.suburb ||
           addr.city ||
           data.display_name?.split(",")[0]?.trim();
         onAddressSuggested({
           addressLine1: settlement?.trim() || undefined,
-          addressLine2: addr.suburb ?? addr.county ?? undefined,
+          addressLine2:
+            addr.county && addr.county !== settlement ? addr.county : undefined,
           city: addr.city ?? addr.town ?? addr.state_district ?? undefined,
           pincode: addr.postcode ?? undefined,
         });
       } catch {
-        // Best-effort reverse geocode only.
+        if (preferredPlace) {
+          onAddressSuggested({ addressLine1: preferredPlace });
+        }
       }
     },
     [onAddressSuggested],
@@ -423,15 +429,42 @@ export default function DeliveryMapPicker({
         lon: string;
         display_name?: string;
       }>;
-      if (!results.length) {
+      if (results.length > 0) {
+        manualOverrideRef.current = true;
+        searchedPlaceRef.current =
+          results[0].display_name?.split(",")[0]?.trim() || searchText.trim();
+        setGpsSourceLabel(null);
+        await applyPinAndVerify(Number(results[0].lat), Number(results[0].lon));
+        return;
+      }
+
+      // Fallback to GeoNames search so rural Indian villages missing in OSM (e.g. Bhalra) resolve cleanly.
+      const geoUrl = `https://geocoding-api.open-meteo.com/v1/search?${new URLSearchParams({
+        name: searchText.trim(),
+        count: "5",
+        language: "en",
+        format: "json",
+      }).toString()}`;
+      const geoRes = await fetch(geoUrl);
+      const geoData = (await geoRes.json()) as {
+        results?: Array<{
+          name: string;
+          latitude: number;
+          longitude: number;
+          country_code?: string;
+        }>;
+      };
+      const match =
+        (geoData.results ?? []).find((r) => r.country_code === "IN") ??
+        (geoData.results ?? [])[0];
+      if (!match) {
         setGeoError("Address not found on map. Try a nearby landmark or tap directly on the map.");
         return;
       }
       manualOverrideRef.current = true;
-      searchedPlaceRef.current =
-        results[0].display_name?.split(",")[0]?.trim() || searchText.trim();
+      searchedPlaceRef.current = searchText.trim();
       setGpsSourceLabel(null);
-      await applyPinAndVerify(Number(results[0].lat), Number(results[0].lon));
+      await applyPinAndVerify(match.latitude, match.longitude);
     } catch {
       setGeoError("Address lookup unavailable. Please tap your delivery spot directly on the map.");
     } finally {
