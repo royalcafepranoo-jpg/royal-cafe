@@ -311,11 +311,8 @@ class _IncomingOrderBlockingOverlayState extends ConsumerState<IncomingOrderBloc
                                   VisitBadge(visitNumber: order.visitNumber),
                                 ],
                                 if (order.orderType == 'DELIVERY') ...[
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    order.formattedDeliveryAddress,
-                                    style: const TextStyle(fontSize: 13, color: AppColors.muted),
-                                  ),
+                                  const SizedBox(height: 8),
+                                  DeliveryDestinationSection(order: order, showMap: false),
                                 ],
                                 const SizedBox(height: 12),
                                 Row(

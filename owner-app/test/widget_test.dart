@@ -702,4 +702,48 @@ void main() {
     expect(selectedChip.labelStyle?.color, Colors.white);
     expect(selectedChip.selectedColor, AppColors.info);
   });
+
+  testWidgets('Delivery order shows route badge, GPS pin, and Open in Google Maps button', (
+    tester,
+  ) async {
+    final base = _sampleOrder();
+    final deliveryWithPin = OwnerOrderModel.fromJson({
+      'id': base.id,
+      'order_number': base.orderNumber,
+      'order_type': 'DELIVERY',
+      'status': 'PENDING',
+      'customer_name': 'Tariq',
+      'customer_phone': '+919876543210',
+      'delivery_address_snapshot': {
+        'address_line1': 'Near Malnai Morh',
+        'zone_name': 'Malnai Road',
+        'latitude': 33.0968,
+        'longitude': 75.6145,
+      },
+      'subtotal_paise': 25000,
+      'tax_paise': 0,
+      'delivery_fee_paise': 3000,
+      'discount_paise': 0,
+      'total_paise': 28000,
+      'payment_method': 'COD',
+      'payment_status': 'COD_PENDING',
+      'created_at': '2026-12-16T03:00:00Z',
+    });
+
+    final state = OrdersState(orders: [deliveryWithPin], isLoading: false, isWsConnected: true);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [ordersControllerProvider.overrideWith(() => _FakeOrdersController(state))],
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: OrderDetailScreen(orderId: deliveryWithPin.id),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Route: Malnai Road'), findsOneWidget);
+    expect(find.text('GPS: 33.09680, 75.61450'), findsOneWidget);
+    expect(find.text('Open in Google Maps'), findsOneWidget);
+  });
 }

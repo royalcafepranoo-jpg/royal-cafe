@@ -26,6 +26,8 @@ import type {
   PaymentMethod,
 } from "@/types/api";
 
+import type { SuggestedAddress } from "@/components/DeliveryMapPicker";
+
 const DeliveryMapPicker = dynamic(() => import("@/components/DeliveryMapPicker"), {
   ssr: false,
   loading: () => <div className="h-64 animate-pulse rounded-xl bg-stone-200" />,
@@ -140,6 +142,21 @@ export default function CheckoutPage() {
     },
     [],
   );
+
+  const handleAddressSuggested = useCallback((suggested: SuggestedAddress) => {
+    if (suggested.addressLine1) {
+      setAddressLine1((v) => (v.trim() ? v : suggested.addressLine1!));
+    }
+    if (suggested.addressLine2) {
+      setAddressLine2((v) => (v.trim() ? v : suggested.addressLine2!));
+    }
+    if (suggested.city) {
+      setCity((v) => (v.trim() ? v : suggested.city!));
+    }
+    if (suggested.pincode) {
+      setPincode((v) => (v.trim() ? v : suggested.pincode!));
+    }
+  }, []);
 
   if (items.length === 0) {
     return (
@@ -426,6 +443,7 @@ export default function CheckoutPage() {
                   latitude={deliveryLat}
                   longitude={deliveryLng}
                   onLocationChange={handleLocationChange}
+                  onAddressSuggested={handleAddressSuggested}
                 />
 
                 <div>

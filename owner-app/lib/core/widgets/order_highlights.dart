@@ -1,5 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_map/flutter_map.dart';
+import 'package:latlong2/latlong.dart';
+import 'package:url_launcher/url_launcher.dart';
 
+import '../../models/owner_models.dart';
 import '../theme/app_theme.dart';
 import '../utils/order_labels.dart';
 
@@ -172,6 +176,156 @@ class CustomerHighlight extends StatelessWidget {
             ],
           ),
         ),
+      ],
+    );
+  }
+}
+
+/// Launches external map navigation to the customer's pinned coordinates.
+Future<void> openDeliveryDirections(double lat, double lng) async {
+  final uri = Uri.parse(
+    'https://www.google.com/maps/dir/?api=1&destination=$lat,$lng',
+  );
+  if (await canLaunchUrl(uri)) {
+    await launchUrl(uri, mode: LaunchMode.externalApplication);
+  }
+}
+
+/// Displays the delivery route/zone badge, address text, coordinates,
+/// optional mini map pin, and a one-tap Google Maps navigation button.
+class DeliveryDestinationSection extends StatelessWidget {
+  const DeliveryDestinationSection({
+    super.key,
+    required this.order,
+    this.showMap = false,
+  });
+
+  final OwnerOrderModel order;
+  final bool showMap;
+
+  @override
+  Widget build(BuildContext context) {
+    final lat = order.deliveryLatitude;
+    final lng = order.deliveryLongitude;
+    final zoneName = order.deliveryZoneName;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (zoneName != null) ...[
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFE0F2FE),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: const Color(0xFFBAE6FD)),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.alt_route_rounded, size: 14, color: Color(0xFF0369A1)),
+                const SizedBox(width: 5),
+                Flexible(
+                  child: Text(
+                    'Route: $zoneName',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF0369A1),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+        ],
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(top: 2),
+              child: Icon(Icons.location_on_outlined, size: 16, color: Color(0xFF0369A1)),
+            ),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                order.formattedDeliveryAddress,
+                style: const TextStyle(
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w500,
+                  color: AppColors.ink,
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (lat != null && lng != null) ...[
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'GPS: ${lat.toStringAsFixed(5)}, ${lng.toStringAsFixed(5)}',
+                style: const TextStyle(fontSize: 11.5, color: AppColors.muted),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  minimumSize: const Size(0, 34),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  foregroundColor: const Color(0xFF0369A1),
+                  side: const BorderSide(color: Color(0xFFBAE6FD)),
+                ),
+                onPressed: () => openDeliveryDirections(lat, lng),
+                icon: const Icon(Icons.directions_rounded, size: 16),
+                label: const Text(
+                  'Open in Google Maps',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          if (showMap) ...[
+            const SizedBox(height: 10),
+            ClipRRect(
+              borderRadius: BorderRadius.circular(12),
+              child: SizedBox(
+                height: 165,
+                child: FlutterMap(
+                  options: MapOptions(
+                    initialCenter: LatLng(lat, lng),
+                    initialZoom: 15,
+                    interactionOptions: const InteractionOptions(
+                      flags: InteractiveFlag.pinchZoom | InteractiveFlag.drag,
+                    ),
+                  ),
+                  children: [
+                    TileLayer(
+                      urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
+                      userAgentPackageName: 'com.royalcafepranoo',
+                    ),
+                    MarkerLayer(
+                      markers: [
+                        Marker(
+                          point: LatLng(lat, lng),
+                          width: 34,
+                          height: 34,
+                          child: const Icon(
+                            Icons.location_pin,
+                            color: AppColors.danger,
+                            size: 34,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ],
       ],
     );
   }

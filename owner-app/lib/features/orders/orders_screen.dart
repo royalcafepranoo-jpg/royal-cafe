@@ -261,7 +261,9 @@ class _OrderSummaryCardState extends ConsumerState<_OrderSummaryCard> {
     final order = widget.order;
     final locationLine = switch (order.orderType) {
       'DINE_IN' => orderChannelLabel(order),
-      'DELIVERY' => order.formattedDeliveryAddress,
+      'DELIVERY' => order.deliveryZoneName != null
+          ? '${order.deliveryZoneName} · ${order.formattedDeliveryAddress}'
+          : order.formattedDeliveryAddress,
       _ => 'Counter pickup',
     };
     final step = _NextStep.forOrder(order);

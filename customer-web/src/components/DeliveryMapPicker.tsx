@@ -9,11 +9,19 @@ import { checkDeliveryEligibility, fetchPublicDeliveryZones } from "@/lib/api";
 import { formatINR } from "@/lib/format";
 import type { DeliveryCheckResponse, PublicDeliveryZone, RestaurantConfig } from "@/types/api";
 
+export interface SuggestedAddress {
+  addressLine1?: string;
+  addressLine2?: string;
+  city?: string;
+  pincode?: string;
+}
+
 interface DeliveryMapPickerProps {
   restaurant: RestaurantConfig | null;
   latitude: number | null;
   longitude: number | null;
   onLocationChange: (lat: number, lng: number, check: DeliveryCheckResponse) => void;
+  onAddressSuggested?: (suggested: SuggestedAddress) => void;
 }
 
 export default function DeliveryMapPicker({
@@ -21,20 +29,64 @@ export default function DeliveryMapPicker({
   latitude,
   longitude,
   onLocationChange,
+  onAddressSuggested,
 }: DeliveryMapPickerProps) {
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<import("leaflet").Map | null>(null);
   const pinLayerRef = useRef<import("leaflet").Marker | null>(null);
+  const autoRequestedRef = useRef(false);
+  const manualOverrideRef = useRef(false);
 
   const [zones, setZones] = useState<PublicDeliveryZone[]>([]);
   const [checkResult, setCheckResult] = useState<DeliveryCheckResponse | null>(null);
   const [checking, setChecking] = useState(false);
+  const [detectingGps, setDetectingGps] = useState(false);
+  const [gpsSourceLabel, setGpsSourceLabel] = useState<string | null>(null);
   const [searchText, setSearchText] = useState("");
   const [searching, setSearching] = useState(false);
   const [geoError, setGeoError] = useState<string | null>(null);
 
-  const defaultLat = restaurant?.latitude ?? 12.9716;
-  const defaultLng = restaurant?.longitude ?? 77.5946;
+  const defaultLat = restaurant?.latitude ?? 33.091231;
+  const defaultLng = restaurant?.longitude ?? 75.588394;
+
+  const suggestAddressForCoords = useCallback(
+    async (lat: number, lng: number) => {
+      if (!onAddressSuggested) return;
+      try {
+        const qs = new URLSearchParams({
+          lat: lat.toString(),
+          lon: lng.toString(),
+          format: "json",
+        }).toString();
+        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?${qs}`);
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          display_name?: string;
+          address?: Record<string, string | undefined>;
+        };
+        const addr = data.address;
+        if (!addr) return;
+        const primaryParts = [
+          addr.house_number,
+          addr.road,
+          addr.hamlet ?? addr.village ?? addr.suburb,
+        ].filter((v): v is string => Boolean(v && v.trim()));
+        const line1 = primaryParts.join(", ").trim();
+        onAddressSuggested({
+          addressLine1:
+            line1.length >= 3
+              ? line1
+              : data.display_name?.split(",").slice(0, 2).join(",").trim(),
+          addressLine2: addr.suburb ?? addr.village ?? addr.county ?? undefined,
+          city: addr.city ?? addr.town ?? addr.state_district ?? undefined,
+          pincode: addr.postcode ?? undefined,
+        });
+      } catch {
+        // Best-effort reverse geocode only.
+      }
+    },
+    [onAddressSuggested],
+  );
 
   const verifyCoords = useCallback(
     async (lat: number, lng: number) => {
@@ -63,10 +115,46 @@ export default function DeliveryMapPicker({
     [onLocationChange],
   );
 
+  const verifyCoordsRef = useRef(verifyCoords);
+  verifyCoordsRef.current = verifyCoords;
+  const suggestAddressRef = useRef(suggestAddressForCoords);
+  suggestAddressRef.current = suggestAddressForCoords;
+
   useEffect(() => {
     fetchPublicDeliveryZones()
       .then(setZones)
       .catch(() => setZones([]));
+  }, []);
+
+  const placeOrMoveMarker = useCallback(async (lat: number, lng: number, panZoom = false) => {
+    const L = (await import("leaflet")).default;
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    if (panZoom) {
+      map.setView([lat, lng], Math.max(map.getZoom(), 14));
+    }
+
+    if (pinLayerRef.current) {
+      pinLayerRef.current.setLatLng([lat, lng]);
+      return;
+    }
+
+    const pinIcon = L.divIcon({
+      className: "",
+      html: '<div style="width:22px;height:22px;border-radius:9999px;background:#B45309;border:3px solid #FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,0.45)"></div>',
+      iconSize: [22, 22],
+      iconAnchor: [11, 11],
+    });
+    const marker = L.marker([lat, lng], { icon: pinIcon, draggable: true }).addTo(map);
+    marker.on("dragend", () => {
+      manualOverrideRef.current = true;
+      setGpsSourceLabel(null);
+      const pos = marker.getLatLng();
+      void verifyCoordsRef.current(pos.lat, pos.lng);
+      void suggestAddressRef.current(pos.lat, pos.lng);
+    });
+    pinLayerRef.current = marker;
   }, []);
 
   useEffect(() => {
@@ -153,36 +241,19 @@ export default function DeliveryMapPicker({
         }
       }
 
-      const placePin = (lat: number, lng: number) => {
-        const pinIcon = L.divIcon({
-          className: "",
-          html: '<div style="width:22px;height:22px;border-radius:9999px;background:#B45309;border:3px solid #FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,0.45)"></div>',
-          iconSize: [22, 22],
-          iconAnchor: [11, 11],
-        });
-
-        if (pinLayerRef.current) {
-          pinLayerRef.current.setLatLng([lat, lng]);
-        } else {
-          const marker = L.marker([lat, lng], { icon: pinIcon, draggable: true }).addTo(map);
-          marker.on("dragend", () => {
-            const pos = marker.getLatLng();
-            void verifyCoords(pos.lat, pos.lng);
-          });
-          pinLayerRef.current = marker;
-        }
-      };
-
       map.on("click", (e: import("leaflet").LeafletMouseEvent) => {
-        placePin(e.latlng.lat, e.latlng.lng);
-        void verifyCoords(e.latlng.lat, e.latlng.lng);
+        manualOverrideRef.current = true;
+        setGpsSourceLabel(null);
+        void placeOrMoveMarker(e.latlng.lat, e.latlng.lng, false);
+        void verifyCoordsRef.current(e.latlng.lat, e.latlng.lng);
+        void suggestAddressRef.current(e.latlng.lat, e.latlng.lng);
       });
 
-      if (latitude !== null && longitude !== null) {
-        placePin(latitude, longitude);
-      }
-
       mapInstanceRef.current = map;
+
+      if (latitude !== null && longitude !== null) {
+        await placeOrMoveMarker(latitude, longitude, false);
+      }
     }
 
     void initMap();
@@ -195,32 +266,48 @@ export default function DeliveryMapPicker({
         pinLayerRef.current = null;
       }
     };
-  }, [zones, restaurant, defaultLat, defaultLng, latitude, longitude, verifyCoords]);
+    // Intentionally keep map instance alive across pin moves.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [zones, restaurant, defaultLat, defaultLng, placeOrMoveMarker]);
 
-  const movePinAndVerify = async (lat: number, lng: number) => {
-    const L = (await import("leaflet")).default;
-    const map = mapInstanceRef.current;
-    if (map) {
-      map.setView([lat, lng], 14);
-      const pinIcon = L.divIcon({
-        className: "",
-        html: '<div style="width:22px;height:22px;border-radius:9999px;background:#B45309;border:3px solid #FFFFFF;box-shadow:0 2px 6px rgba(0,0,0,0.45)"></div>',
-        iconSize: [22, 22],
-        iconAnchor: [11, 11],
-      });
-      if (pinLayerRef.current) {
-        pinLayerRef.current.setLatLng([lat, lng]);
-      } else {
-        const marker = L.marker([lat, lng], { icon: pinIcon, draggable: true }).addTo(map);
-        marker.on("dragend", () => {
-          const pos = marker.getLatLng();
-          void verifyCoords(pos.lat, pos.lng);
-        });
-        pinLayerRef.current = marker;
-      }
+  useEffect(() => {
+    if (latitude !== null && longitude !== null) {
+      void placeOrMoveMarker(latitude, longitude, false);
     }
-    await verifyCoords(lat, lng);
-  };
+  }, [latitude, longitude, placeOrMoveMarker]);
+
+  const applyPinAndVerify = useCallback(
+    async (lat: number, lng: number, { fromAutoGps = false } = {}) => {
+      await placeOrMoveMarker(lat, lng, true);
+      if (fromAutoGps) {
+        setGpsSourceLabel("Using your current GPS location (tap or drag pin to change)");
+      }
+      await verifyCoordsRef.current(lat, lng);
+      void suggestAddressRef.current(lat, lng);
+    },
+    [placeOrMoveMarker],
+  );
+
+  // Automatically grab current GPS location once on Delivery checkout until the user pins manually.
+  useEffect(() => {
+    if (autoRequestedRef.current) return;
+    if (latitude !== null || longitude !== null) return;
+    if (typeof navigator === "undefined" || !navigator.geolocation) return;
+
+    autoRequestedRef.current = true;
+    setDetectingGps(true);
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        setDetectingGps(false);
+        if (manualOverrideRef.current) return;
+        void applyPinAndVerify(pos.coords.latitude, pos.coords.longitude, { fromAutoGps: true });
+      },
+      () => {
+        setDetectingGps(false);
+      },
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 },
+    );
+  }, [latitude, longitude, applyPinAndVerify]);
 
   const handleUseCurrentLocation = () => {
     setGeoError(null);
@@ -228,11 +315,15 @@ export default function DeliveryMapPicker({
       setGeoError("Location access is not supported in this browser. Tap on the map instead.");
       return;
     }
+    setDetectingGps(true);
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        void movePinAndVerify(pos.coords.latitude, pos.coords.longitude);
+        setDetectingGps(false);
+        manualOverrideRef.current = true;
+        void applyPinAndVerify(pos.coords.latitude, pos.coords.longitude, { fromAutoGps: true });
       },
       () => {
+        setDetectingGps(false);
         setGeoError("Could not read GPS location. Please tap your delivery spot on the map.");
       },
       { enableHighAccuracy: true, timeout: 10000 },
@@ -266,7 +357,9 @@ export default function DeliveryMapPicker({
         setGeoError("Address not found on map. Try a nearby landmark or tap directly on the map.");
         return;
       }
-      await movePinAndVerify(Number(results[0].lat), Number(results[0].lon));
+      manualOverrideRef.current = true;
+      setGpsSourceLabel(null);
+      await applyPinAndVerify(Number(results[0].lat), Number(results[0].lon));
     } catch {
       setGeoError("Address lookup unavailable. Please tap your delivery spot directly on the map.");
     } finally {
@@ -312,7 +405,7 @@ export default function DeliveryMapPicker({
           className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-lg border border-brand-accent bg-amber-50/70 px-3.5 text-xs font-semibold text-brand-ink hover:bg-amber-100/70"
         >
           <LocateFixed className="h-3.5 w-3.5 text-brand-accent" aria-hidden="true" />
-          <span>Use GPS</span>
+          <span>{detectingGps ? "Locating..." : "Use GPS"}</span>
         </button>
       </div>
 
@@ -324,11 +417,15 @@ export default function DeliveryMapPicker({
       <p className="flex items-center gap-1.5 text-xs text-brand-muted">
         <MapPin className="h-3.5 w-3.5 shrink-0 text-brand-accent" aria-hidden="true" />
         <span>
-          {latitude !== null && longitude !== null
-            ? `Pinned at ${latitude.toFixed(5)}, ${longitude.toFixed(5)} (drag pin or tap map to adjust)`
-            : zones.some((z) => z.zone_type === "ROAD_CORRIDOR")
-              ? "Tap along a highlighted delivery road (within 200m of the road) to set your pin."
-              : "Tap anywhere inside the shaded delivery zone on the map to set your pin."}
+          {detectingGps && latitude === null
+            ? "Detecting your current GPS location..."
+            : gpsSourceLabel
+              ? `${gpsSourceLabel} (${latitude?.toFixed(5)}, ${longitude?.toFixed(5)})`
+              : latitude !== null && longitude !== null
+                ? `Pinned at ${latitude.toFixed(5)}, ${longitude.toFixed(5)} (drag pin or tap map to adjust)`
+                : zones.some((z) => z.zone_type === "ROAD_CORRIDOR")
+                  ? "Allow GPS or tap along a highlighted delivery road (within 200m) to set your pin."
+                  : "Allow GPS or tap anywhere inside the shaded delivery zone on the map."}
         </span>
       </p>
 

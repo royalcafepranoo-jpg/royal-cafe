@@ -286,7 +286,7 @@ class _DeliveryZonesScreenState extends ConsumerState<DeliveryZonesScreen> {
       final code = e.response?.statusCode;
       setState(() {
         pending.checking = false;
-        pending.error = code == 404
+        pending.error = (code == 404 || code == 405)
             ? 'Backend needs redeploy on Render before road connectivity checks can run.'
             : extractApiError(e);
       });

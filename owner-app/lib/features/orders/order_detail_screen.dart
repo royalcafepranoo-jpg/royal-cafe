@@ -306,7 +306,7 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                       ),
                     ),
                   if (order.orderType == 'DELIVERY')
-                    Text(order.formattedDeliveryAddress, style: const TextStyle(fontSize: 14)),
+                    DeliveryDestinationSection(order: order, showMap: true),
                   if (order.specialInstructions != null && order.specialInstructions!.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     Text('Order Note: ${order.specialInstructions}',

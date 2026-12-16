@@ -195,6 +195,20 @@ class OwnerOrderModel {
   final List<OrderItemModel> items;
   final List<OrderStatusStepModel> statusHistory;
 
+  double? get deliveryLatitude =>
+      (deliveryAddressSnapshot?['latitude'] as num?)?.toDouble();
+
+  double? get deliveryLongitude =>
+      (deliveryAddressSnapshot?['longitude'] as num?)?.toDouble();
+
+  bool get hasDeliveryCoordinates =>
+      deliveryLatitude != null && deliveryLongitude != null;
+
+  String? get deliveryZoneName {
+    final raw = (deliveryAddressSnapshot?['zone_name'] as String?)?.trim();
+    return (raw != null && raw.isNotEmpty) ? raw : null;
+  }
+
   String get formattedDeliveryAddress {
     final addr = deliveryAddressSnapshot;
     if (addr == null) return 'Delivery address not provided';
