@@ -715,10 +715,11 @@ void main() {
       'customer_name': 'Tariq',
       'customer_phone': '+919876543210',
       'delivery_address_snapshot': {
-        'address_line1': 'Near Malnai Morh',
-        'zone_name': 'Malnai Road',
-        'latitude': 33.0968,
-        'longitude': 75.6145,
+        'address_line1': 'Near Bhalra Morh',
+        'delivery_place': 'Bhalra',
+        'zone_name': 'Kapra',
+        'latitude': 33.0286,
+        'longitude': 75.6885,
       },
       'subtotal_paise': 25000,
       'tax_paise': 0,
@@ -742,8 +743,9 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.text('Delivery Place: Malnai Road'), findsOneWidget);
-    expect(find.text('GPS: 33.09680, 75.61450'), findsOneWidget);
+    expect(find.text('Delivery Place: Bhalra'), findsOneWidget);
+    expect(find.text('Via Kapra road'), findsOneWidget);
+    expect(find.text('GPS: 33.02860, 75.68850'), findsOneWidget);
     expect(find.text('Open in Google Maps'), findsOneWidget);
     expect(find.text('Satellite'), findsOneWidget);
     expect(find.text('Map'), findsOneWidget);

@@ -23,6 +23,7 @@ class DeliveryLocationInput(BaseModel):
     landmark: str | None = Field(default=None, max_length=160)
     city: str | None = Field(default=None, max_length=100)
     pincode: str | None = Field(default=None, max_length=12)
+    delivery_place: str | None = Field(default=None, max_length=120)
     latitude: float | None = Field(default=None, ge=-90, le=90)
     longitude: float | None = Field(default=None, ge=-180, le=180)
 

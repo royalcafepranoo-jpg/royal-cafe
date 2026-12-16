@@ -121,6 +121,7 @@ export interface CreateOrderPayload {
     landmark?: string;
     city?: string;
     pincode?: string;
+    delivery_place?: string;
     latitude?: number | null;
     longitude?: number | null;
   } | null;

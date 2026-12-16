@@ -27,6 +27,7 @@ from app.schemas.delivery import (
 from app.schemas.menu import CategoryResponse, MenuItemResponse, PublicMenuResponse
 from app.schemas.restaurant import MapPublicConfig, PublicRestaurantResponse
 from app.schemas.table import PublicQRResolutionResponse
+from app.services import road_routing
 from app.services.geospatial import find_matching_delivery_zone_with_reason
 
 router = APIRouter(prefix="/public", tags=["Public Customer"])
@@ -265,10 +266,14 @@ def check_delivery_eligibility(
             reason=failure_reason or "Selected location is outside our active delivery area.",
         )
 
+    resolved_place = road_routing.resolve_place_name_at_coords(
+        payload.latitude, payload.longitude
+    )
     return DeliveryCheckResponse(
         eligible=True,
         zone_id=zone.id,
         zone_name=zone.name,
+        delivery_place=resolved_place or zone.name,
         delivery_fee_paise=zone.delivery_fee_paise,
         min_order_paise=zone.min_order_paise,
         estimated_delivery_minutes=zone.estimated_delivery_minutes,

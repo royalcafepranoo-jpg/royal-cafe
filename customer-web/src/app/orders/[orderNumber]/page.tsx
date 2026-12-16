@@ -330,17 +330,22 @@ function OrderTrackingContent() {
           </p>
           {order.order_type === "DELIVERY" &&
             order.delivery_address_snapshot &&
-            typeof order.delivery_address_snapshot.zone_name === "string" && (
-              <p className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-900">
-                Delivery Place: {order.delivery_address_snapshot.zone_name}
-                {typeof order.delivery_address_snapshot.address_line1 === "string" &&
-                order.delivery_address_snapshot.address_line1.trim() &&
-                order.delivery_address_snapshot.address_line1.trim().toLowerCase() !==
-                  order.delivery_address_snapshot.zone_name.trim().toLowerCase()
-                  ? ` · ${order.delivery_address_snapshot.address_line1}`
-                  : ""}
-              </p>
-            )}
+            (typeof order.delivery_address_snapshot.delivery_place === "string" ||
+              typeof order.delivery_address_snapshot.zone_name === "string") && (() => {
+              const snap = order.delivery_address_snapshot;
+              const place =
+                (typeof snap.delivery_place === "string" && snap.delivery_place.trim()) ||
+                (typeof snap.zone_name === "string" && snap.zone_name.trim()) ||
+                "";
+              const line1 =
+                typeof snap.address_line1 === "string" ? snap.address_line1.trim() : "";
+              return (
+                <p className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-900">
+                  Delivery Place: {place}
+                  {line1 && line1.toLowerCase() !== place.toLowerCase() ? ` · ${line1}` : ""}
+                </p>
+              );
+            })()}
           {order.estimated_prep_minutes && !isTerminalNegative && (
             <p className="text-xs font-medium text-brand-accent">
               Estimated preparation time: {order.estimated_prep_minutes} mins

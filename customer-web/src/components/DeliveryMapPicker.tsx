@@ -20,7 +20,12 @@ interface DeliveryMapPickerProps {
   restaurant: RestaurantConfig | null;
   latitude: number | null;
   longitude: number | null;
-  onLocationChange: (lat: number, lng: number, check: DeliveryCheckResponse) => void;
+  onLocationChange: (
+    lat: number,
+    lng: number,
+    check: DeliveryCheckResponse,
+    searchedPlace?: string | null,
+  ) => void;
   onAddressSuggested?: (suggested: SuggestedAddress) => void;
 }
 
@@ -44,6 +49,8 @@ export default function DeliveryMapPicker({
   const satLabelsLayerRef = useRef<import("leaflet").TileLayer | null>(null);
   const autoRequestedRef = useRef(false);
   const manualOverrideRef = useRef(false);
+  const searchedPlaceRef = useRef<string | null>(null);
+  const [resolvedPlaceLabel, setResolvedPlaceLabel] = useState<string | null>(null);
 
   const [zones, setZones] = useState<PublicDeliveryZone[]>([]);
   const [mapStyle, setMapStyle] = useState<"satellite" | "street">("satellite");
@@ -59,13 +66,15 @@ export default function DeliveryMapPicker({
   const defaultLng = restaurant?.longitude ?? 75.588394;
 
   const suggestAddressForCoords = useCallback(
-    async (lat: number, lng: number) => {
+    async (lat: number, lng: number, preferredPlace?: string | null) => {
       if (!onAddressSuggested) return;
       try {
         const qs = new URLSearchParams({
           lat: lat.toString(),
           lon: lng.toString(),
           format: "json",
+          zoom: "14",
+          addressdetails: "1",
         }).toString();
         const res = await fetch(`https://nominatim.openstreetmap.org/reverse?${qs}`);
         if (!res.ok) return;
@@ -75,18 +84,17 @@ export default function DeliveryMapPicker({
         };
         const addr = data.address;
         if (!addr) return;
-        const primaryParts = [
-          addr.house_number,
-          addr.road,
-          addr.hamlet ?? addr.village ?? addr.suburb,
-        ].filter((v): v is string => Boolean(v && v.trim()));
-        const line1 = primaryParts.join(", ").trim();
+        const settlement =
+          preferredPlace ||
+          addr.village ||
+          addr.town ||
+          addr.hamlet ||
+          addr.suburb ||
+          addr.city ||
+          data.display_name?.split(",")[0]?.trim();
         onAddressSuggested({
-          addressLine1:
-            line1.length >= 3
-              ? line1
-              : data.display_name?.split(",").slice(0, 2).join(",").trim(),
-          addressLine2: addr.suburb ?? addr.village ?? addr.county ?? undefined,
+          addressLine1: settlement?.trim() || undefined,
+          addressLine2: addr.suburb ?? addr.county ?? undefined,
           city: addr.city ?? addr.town ?? addr.state_district ?? undefined,
           pincode: addr.postcode ?? undefined,
         });
@@ -103,20 +111,29 @@ export default function DeliveryMapPicker({
       setGeoError(null);
       try {
         const result = await checkDeliveryEligibility(lat, lng);
+        const placeName = result.eligible
+          ? searchedPlaceRef.current || result.delivery_place || result.zone_name
+          : null;
         setCheckResult(result);
-        onLocationChange(lat, lng, result);
+        setResolvedPlaceLabel(placeName ?? null);
+        onLocationChange(lat, lng, result, searchedPlaceRef.current);
+        if (result.eligible) {
+          void suggestAddressRef.current(lat, lng, placeName);
+        }
       } catch (err) {
         const fallback: DeliveryCheckResponse = {
           eligible: false,
           zone_id: null,
           zone_name: null,
+          delivery_place: null,
           delivery_fee_paise: 0,
           min_order_paise: 0,
           estimated_delivery_minutes: null,
           reason: err instanceof Error ? err.message : "Could not verify delivery area.",
         };
         setCheckResult(fallback);
-        onLocationChange(lat, lng, fallback);
+        setResolvedPlaceLabel(null);
+        onLocationChange(lat, lng, fallback, null);
       } finally {
         setChecking(false);
       }
@@ -158,10 +175,10 @@ export default function DeliveryMapPicker({
     const marker = L.marker([lat, lng], { icon: pinIcon, draggable: true }).addTo(map);
     marker.on("dragend", () => {
       manualOverrideRef.current = true;
+      searchedPlaceRef.current = null;
       setGpsSourceLabel(null);
       const pos = marker.getLatLng();
       void verifyCoordsRef.current(pos.lat, pos.lng);
-      void suggestAddressRef.current(pos.lat, pos.lng);
     });
     pinLayerRef.current = marker;
   }, []);
@@ -271,10 +288,10 @@ export default function DeliveryMapPicker({
 
       map.on("click", (e: import("leaflet").LeafletMouseEvent) => {
         manualOverrideRef.current = true;
+        searchedPlaceRef.current = null;
         setGpsSourceLabel(null);
         void placeOrMoveMarker(e.latlng.lat, e.latlng.lng, false);
         void verifyCoordsRef.current(e.latlng.lat, e.latlng.lng);
-        void suggestAddressRef.current(e.latlng.lat, e.latlng.lng);
       });
 
       mapInstanceRef.current = map;
@@ -332,7 +349,6 @@ export default function DeliveryMapPicker({
         setGpsSourceLabel("Using your current GPS location (tap or drag pin to change)");
       }
       await verifyCoordsRef.current(lat, lng);
-      void suggestAddressRef.current(lat, lng);
     },
     [placeOrMoveMarker],
   );
@@ -369,6 +385,7 @@ export default function DeliveryMapPicker({
       (pos) => {
         setDetectingGps(false);
         manualOverrideRef.current = true;
+        searchedPlaceRef.current = null;
         void applyPinAndVerify(pos.coords.latitude, pos.coords.longitude, { fromAutoGps: true });
       },
       () => {
@@ -401,12 +418,18 @@ export default function DeliveryMapPicker({
       }
       const qs = new URLSearchParams(params).toString();
       const res = await fetch(`https://nominatim.openstreetmap.org/search?${qs}`);
-      const results = (await res.json()) as Array<{ lat: string; lon: string }>;
+      const results = (await res.json()) as Array<{
+        lat: string;
+        lon: string;
+        display_name?: string;
+      }>;
       if (!results.length) {
         setGeoError("Address not found on map. Try a nearby landmark or tap directly on the map.");
         return;
       }
       manualOverrideRef.current = true;
+      searchedPlaceRef.current =
+        results[0].display_name?.split(",")[0]?.trim() || searchText.trim();
       setGpsSourceLabel(null);
       await applyPinAndVerify(Number(results[0].lat), Number(results[0].lon));
     } catch {
@@ -526,7 +549,16 @@ export default function DeliveryMapPicker({
         >
           {checkResult.eligible ? (
             <span>
-              Delivery place: <strong>{checkResult.zone_name}</strong> · Delivery fee{" "}
+              Delivery place:{" "}
+              <strong>
+                {resolvedPlaceLabel || checkResult.delivery_place || checkResult.zone_name}
+              </strong>
+              {checkResult.zone_name &&
+              (resolvedPlaceLabel || checkResult.delivery_place || "").toLowerCase() !==
+                checkResult.zone_name.toLowerCase()
+                ? ` (via ${checkResult.zone_name} road)`
+                : ""}
+              {" · Delivery fee "}
               {formatINR(checkResult.delivery_fee_paise)} · Min order{" "}
               {formatINR(checkResult.min_order_paise)}
               {checkResult.estimated_delivery_minutes

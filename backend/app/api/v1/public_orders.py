@@ -38,6 +38,7 @@ from app.schemas.order import (
     OrderStatusHistoryResponse,
     PublicOrderResponse,
 )
+from app.services import road_routing
 from app.services.geospatial import find_matching_delivery_zone_with_reason
 from app.services.notification_service import dispatch_notification
 from app.services.pricing import compute_order_pricing, to_quote_response
@@ -291,11 +292,21 @@ def create_public_order(
         corridor_place = (
             matched_zone.name if matched_zone.zone_type == "ROAD_CORRIDOR" else None
         )
+        explicit_place = (payload.delivery_address.delivery_place or "").strip() or None
+        delivery_place = (
+            explicit_place
+            or road_routing.resolve_place_name_at_coords(
+                payload.delivery_address.latitude,
+                payload.delivery_address.longitude,
+            )
+            or matched_zone.name
+        )
         delivery_snapshot = {
             **payload.delivery_address.model_dump(),
             "zone_id": str(matched_zone.id),
             "zone_name": matched_zone.name,
             "corridor_place": corridor_place,
+            "delivery_place": delivery_place,
         }
         delivery_point = WKTElement(
             f"POINT({payload.delivery_address.longitude} {payload.delivery_address.latitude})",

@@ -286,6 +286,11 @@ def test_hilly_road_corridor_preview_create_200m_buffer_and_road_availability(
         )
 
     monkeypatch.setattr(road_routing, "fetch_driving_road", fake_fetch_driving_road)
+    monkeypatch.setattr(
+        road_routing,
+        "resolve_place_name_at_coords",
+        lambda lat, lng, **_kw: "Bhalra" if lat > 33.095 else None,
+    )
 
     # 1. Preview fails cleanly when no road reaches the marked spot
     no_road_preview = client.post(
@@ -355,6 +360,7 @@ def test_hilly_road_corridor_preview_create_200m_buffer_and_road_availability(
     assert near_road.json()["eligible"] is True
     assert near_road.json()["road_verified"] is True
     assert near_road.json()["zone_name"] == "Malnai Road"
+    assert near_road.json()["delivery_place"] == "Bhalra"
 
     # 4. Customer ~165m off the road (outside 100m corridor) is ineligible (~0.00148 deg lat)
     far_off_road = client.post(
@@ -363,6 +369,7 @@ def test_hilly_road_corridor_preview_create_200m_buffer_and_road_availability(
     )
     assert far_off_road.status_code == 200
     assert far_off_road.json()["eligible"] is False
+    assert far_off_road.json()["delivery_place"] is None
 
     # 5. Customer inside 100m crow-flies but with no connecting road is ineligible
     route_state["customer_ok"] = False
@@ -394,6 +401,8 @@ def test_hilly_road_corridor_preview_create_200m_buffer_and_road_availability(
     )
     assert order_res.status_code == 201, order_res.text
     assert order_res.json()["delivery_fee_paise"] == 3000
+    assert order_res.json()["delivery_address_snapshot"]["delivery_place"] == "Bhalra"
+    assert order_res.json()["delivery_address_snapshot"]["zone_name"] == "Malnai Road"
 
     # 7. Refreshing road availability disables the zone if the road is no longer connected
     route_state["road_ok"] = False

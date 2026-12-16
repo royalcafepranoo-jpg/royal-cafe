@@ -204,6 +204,11 @@ class OwnerOrderModel {
   bool get hasDeliveryCoordinates =>
       deliveryLatitude != null && deliveryLongitude != null;
 
+  String? get deliveryPlaceName {
+    final raw = (deliveryAddressSnapshot?['delivery_place'] as String?)?.trim();
+    return (raw != null && raw.isNotEmpty) ? raw : deliveryZoneName;
+  }
+
   String? get deliveryZoneName {
     final raw = (deliveryAddressSnapshot?['zone_name'] as String?)?.trim();
     return (raw != null && raw.isNotEmpty) ? raw : null;

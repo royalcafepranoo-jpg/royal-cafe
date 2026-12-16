@@ -214,6 +214,7 @@ export interface DeliveryCheckResponse {
   eligible: boolean;
   zone_id: string | null;
   zone_name: string | null;
+  delivery_place?: string | null;
   delivery_fee_paise: number;
   min_order_paise: number;
   estimated_delivery_minutes: number | null;

@@ -297,36 +297,70 @@ class DeliveryDestinationSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final lat = order.deliveryLatitude;
     final lng = order.deliveryLongitude;
+    final placeName = order.deliveryPlaceName;
     final zoneName = order.deliveryZoneName;
+    final showCorridorNote = zoneName != null &&
+        placeName != null &&
+        zoneName.toLowerCase() != placeName.toLowerCase();
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        if (zoneName != null) ...[
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-            decoration: BoxDecoration(
-              color: const Color(0xFFE0F2FE),
-              borderRadius: BorderRadius.circular(8),
-              border: Border.all(color: const Color(0xFFBAE6FD)),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.alt_route_rounded, size: 14, color: Color(0xFF0369A1)),
-                const SizedBox(width: 5),
-                Flexible(
-                  child: Text(
-                    'Delivery Place: $zoneName',
-                    style: const TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF0369A1),
+        if (placeName != null) ...[
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFE0F2FE),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: const Color(0xFFBAE6FD)),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.place_rounded, size: 14, color: Color(0xFF0369A1)),
+                    const SizedBox(width: 5),
+                    Flexible(
+                      child: Text(
+                        'Delivery Place: $placeName',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0369A1),
+                        ),
+                      ),
                     ),
+                  ],
+                ),
+              ),
+              if (showCorridorNote)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFD1FAE5),
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(color: const Color(0xFFA7F3D0)),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.alt_route_rounded, size: 13, color: Color(0xFF047857)),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Via $zoneName road',
+                        style: const TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF047857),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-              ],
-            ),
+            ],
           ),
           const SizedBox(height: 6),
         ],

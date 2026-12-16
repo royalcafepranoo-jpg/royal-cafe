@@ -71,9 +71,10 @@ export default function CheckoutPage() {
   const [createdAccessQuery, setCreatedAccessQuery] = useState<string>("");
   const [returningName, setReturningName] = useState<string | null>(null);
 
+  const [deliveryPlace, setDeliveryPlace] = useState<string | null>(null);
   const [addressAutoFilled, setAddressAutoFilled] = useState(true);
   const lastCheckEligibleRef = useRef<boolean>(false);
-  const matchedCorridorNameRef = useRef<string | null>(null);
+  const searchedPlaceRef = useRef<string | null>(null);
 
   // Table guests: the QR already says where the food goes, so no phone needed.
   const isTableOrder = orderType === "DINE_IN" && !!qrToken;
@@ -143,26 +144,36 @@ export default function CheckoutPage() {
   }, [items, orderType, deliveryLat, deliveryLng, deliveryCheck]);
 
   const handleLocationChange = useCallback(
-    (lat: number, lng: number, check: DeliveryCheckResponse) => {
+    (
+      lat: number,
+      lng: number,
+      check: DeliveryCheckResponse,
+      searchedPlace?: string | null,
+    ) => {
       setDeliveryLat(lat);
       setDeliveryLng(lng);
       setDeliveryCheck(check);
 
-      const corridorName = check.eligible ? check.zone_name?.trim() || null : null;
       lastCheckEligibleRef.current = check.eligible;
-      matchedCorridorNameRef.current = corridorName;
+      searchedPlaceRef.current = searchedPlace ?? null;
 
-      // Reflect the matched corridor place name ONLY when the pin falls inside an eligible corridor.
-      if (corridorName) {
-        if (addressAutoFilled) {
-          setAddressLine1(corridorName);
+      // Only reflect the delivery place name when the pin falls inside an active corridor.
+      if (check.eligible) {
+        const actualPlace =
+          searchedPlace?.trim() || check.delivery_place?.trim() || check.zone_name?.trim() || null;
+        setDeliveryPlace(actualPlace);
+        if (actualPlace && addressAutoFilled) {
+          setAddressLine1(actualPlace);
         }
-        setAddressLine2((prev) =>
-          !prev.trim() || addressAutoFilled ? corridorName : prev,
-        );
-      } else if (addressAutoFilled) {
-        setAddressLine1("");
-        setAddressLine2("");
+        if (actualPlace && addressAutoFilled) {
+          setAddressLine2("");
+        }
+      } else {
+        setDeliveryPlace(null);
+        if (addressAutoFilled) {
+          setAddressLine1("");
+          setAddressLine2("");
+        }
       }
     },
     [addressAutoFilled],
@@ -172,16 +183,16 @@ export default function CheckoutPage() {
     (suggested: SuggestedAddress) => {
       // Only suggest place details when the pin falls inside an eligible corridor.
       if (!lastCheckEligibleRef.current) return;
-      const corridor = matchedCorridorNameRef.current;
 
-      if (addressAutoFilled && suggested.addressLine1) {
-        const line =
-          corridor && !suggested.addressLine1.toLowerCase().includes(corridor.toLowerCase())
-            ? `${suggested.addressLine1}, ${corridor}`
-            : suggested.addressLine1;
-        setAddressLine1(line);
+      const bestPlace =
+        searchedPlaceRef.current || suggested.addressLine1 || deliveryPlace || undefined;
+      if (bestPlace) {
+        setDeliveryPlace((prev) => prev || bestPlace);
       }
-      if (suggested.addressLine2) {
+      if (addressAutoFilled && bestPlace) {
+        setAddressLine1(bestPlace);
+      }
+      if (suggested.addressLine2 && suggested.addressLine2 !== bestPlace) {
         setAddressLine2((v) => (v.trim() && !addressAutoFilled ? v : suggested.addressLine2!));
       }
       if (suggested.city) {
@@ -191,7 +202,7 @@ export default function CheckoutPage() {
         setPincode((v) => (v.trim() ? v : suggested.pincode!));
       }
     },
-    [addressAutoFilled],
+    [addressAutoFilled, deliveryPlace],
   );
 
   if (items.length === 0) {
@@ -261,6 +272,7 @@ export default function CheckoutPage() {
                 landmark: landmark.trim() || undefined,
                 city: city.trim() || undefined,
                 pincode: pincode.trim() || undefined,
+                delivery_place: deliveryPlace || undefined,
                 latitude: deliveryLat,
                 longitude: deliveryLng,
               }
@@ -650,10 +662,12 @@ export default function CheckoutPage() {
               )}
               {orderType === "DELIVERY" && (
                 <>
-                  {deliveryCheck?.eligible && deliveryCheck.zone_name && (
+                  {deliveryCheck?.eligible && (deliveryPlace || deliveryCheck.zone_name) && (
                     <div className="flex justify-between gap-2">
                       <dt className="text-brand-muted">Delivery Place</dt>
-                      <dd className="font-semibold text-emerald-800">{deliveryCheck.zone_name}</dd>
+                      <dd className="font-semibold text-emerald-800">
+                        {deliveryPlace || deliveryCheck.zone_name}
+                      </dd>
                     </div>
                   )}
                   <div className="flex justify-between">

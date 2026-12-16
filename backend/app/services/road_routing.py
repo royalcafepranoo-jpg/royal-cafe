@@ -189,3 +189,95 @@ def verify_customer_road_connection(
             )
 
     return True, None
+
+
+def _haversine_meters(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    r = 6_371_000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
+def resolve_place_name_at_coords(
+    lat: float,
+    lng: float,
+    *,
+    timeout_seconds: float = 3.5,
+) -> str | None:
+    """Resolve the closest settlement/village/locality name at ``(lat, lng)``.
+
+    Queries OpenStreetMap Overpass place nodes first and picks the physically
+    closest settlement by Haversine distance so intermediate villages along a
+    highway corridor (e.g. Bhalra on the Kapra road) keep their own name.
+    Falls back to Nominatim reverse-geocoding (zoom=14) if Overpass yields none.
+    """
+    overpass_query = (
+        "[out:json][timeout:3];"
+        'node["place"~"^(city|town|village|hamlet|suburb|locality|neighbourhood)$"]["name"]'
+        f"(around:1800,{lat:.6f},{lng:.6f});out body;"
+    )
+    try:
+        with httpx.Client(timeout=timeout_seconds) as client:
+            resp = client.post(
+                "https://overpass-api.de/api/interpreter",
+                data={"data": overpass_query},
+                headers={"User-Agent": "RoyalCafeDelivery/1.0"},
+            )
+        if resp.status_code == 200:
+            elements = resp.json().get("elements") or []
+            place_priority = {
+                "city": 0,
+                "town": 0,
+                "village": 1,
+                "hamlet": 2,
+                "suburb": 2,
+                "neighbourhood": 3,
+                "locality": 4,
+            }
+            ranked: list[tuple[float, str]] = []
+            for el in elements:
+                tags = el.get("tags") or {}
+                name = str(tags.get("name") or "").strip()
+                elat = el.get("lat")
+                elng = el.get("lon")
+                if not name or elat is None or elng is None:
+                    continue
+                dist = _haversine_meters(lat, lng, float(elat), float(elng))
+                place_kind = str(tags.get("place") or "locality")
+                # Slight preference (+150 m penalty for vague locality/neighbourhood)
+                # so named villages/hamlets right next to the pin win cleanly.
+                score = dist + (150.0 if place_priority.get(place_kind, 4) >= 3 else 0.0)
+                ranked.append((score, name))
+            if ranked:
+                ranked.sort(key=lambda item: item[0])
+                return ranked[0][1]
+    except (httpx.HTTPError, ValueError):
+        pass
+
+    try:
+        with httpx.Client(timeout=timeout_seconds) as client:
+            resp = client.get(
+                "https://nominatim.openstreetmap.org/reverse",
+                params={
+                    "lat": f"{lat:.6f}",
+                    "lon": f"{lng:.6f}",
+                    "format": "json",
+                    "zoom": "14",
+                    "addressdetails": "1",
+                },
+                headers={"User-Agent": "RoyalCafeDelivery/1.0"},
+            )
+        if resp.status_code == 200:
+            data = resp.json()
+            addr = data.get("address") or {}
+            for key in ("village", "town", "hamlet", "suburb", "city", "county"):
+                val = str(addr.get(key) or "").strip()
+                if val:
+                    return val
+    except (httpx.HTTPError, ValueError):
+        pass
+
+    return None
+

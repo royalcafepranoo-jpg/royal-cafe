@@ -109,6 +109,7 @@ class DeliveryCheckResponse(BaseModel):
     eligible: bool
     zone_id: UUID | None = None
     zone_name: str | None = None
+    delivery_place: str | None = None
     delivery_fee_paise: int = 0
     min_order_paise: int = 0
     estimated_delivery_minutes: int | None = None
