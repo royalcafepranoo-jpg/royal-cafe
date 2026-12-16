@@ -27,7 +27,7 @@ from app.schemas.delivery import (
 from app.schemas.menu import CategoryResponse, MenuItemResponse, PublicMenuResponse
 from app.schemas.restaurant import MapPublicConfig, PublicRestaurantResponse
 from app.schemas.table import PublicQRResolutionResponse
-from app.services.geospatial import find_matching_delivery_zone
+from app.services.geospatial import find_matching_delivery_zone_with_reason
 
 router = APIRouter(prefix="/public", tags=["Public Customer"])
 
@@ -223,7 +223,7 @@ def list_public_delivery_zones(
     restaurant: Restaurant = Depends(get_active_restaurant),
     db: Session = Depends(get_db),
 ) -> list[DeliveryZoneResponse]:
-    """Return active delivery polygon boundaries for customer map visualization."""
+    """Return active delivery boundaries and road corridors for customer map display."""
     if not restaurant.delivery_enabled:
         return []
     zones = db.scalars(
@@ -231,6 +231,7 @@ def list_public_delivery_zones(
             DeliveryZone.restaurant_id == restaurant.id,
             DeliveryZone.deleted_at.is_(None),
             DeliveryZone.is_active.is_(True),
+            DeliveryZone.road_available.is_(True),
         )
     ).all()
     return [serialize_zone(z) for z in zones]
@@ -242,23 +243,26 @@ def check_delivery_eligibility(
     restaurant: Restaurant = Depends(get_active_restaurant),
     db: Session = Depends(get_db),
 ) -> DeliveryCheckResponse:
-    """Validate whether coordinates fall inside an active restaurant delivery polygon."""
+    """Validate whether coordinates fall inside an active road corridor or delivery polygon."""
     if not restaurant.delivery_enabled:
         return DeliveryCheckResponse(
             eligible=False,
             reason="Home delivery is currently disabled by the restaurant.",
         )
 
-    zone = find_matching_delivery_zone(
+    zone, failure_reason = find_matching_delivery_zone_with_reason(
         db,
         restaurant.id,
         payload.latitude,
         payload.longitude,
+        restaurant_location=restaurant.location,
+        verify_road=True,
     )
     if zone is None:
         return DeliveryCheckResponse(
             eligible=False,
-            reason="Selected location is outside our active delivery area.",
+            road_verified=False,
+            reason=failure_reason or "Selected location is outside our active delivery area.",
         )
 
     return DeliveryCheckResponse(
@@ -268,5 +272,7 @@ def check_delivery_eligibility(
         delivery_fee_paise=zone.delivery_fee_paise,
         min_order_paise=zone.min_order_paise,
         estimated_delivery_minutes=zone.estimated_delivery_minutes,
+        road_verified=True if zone.zone_type == "ROAD_CORRIDOR" else None,
+        road_distance_meters=zone.road_distance_meters,
         reason=None,
     )

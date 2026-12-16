@@ -196,7 +196,14 @@ export interface GeoJSONPolygon {
 export interface PublicDeliveryZone {
   id: string;
   name: string;
+  zone_type?: "POLYGON" | "ROAD_CORRIDOR";
   boundary: GeoJSONPolygon;
+  target_latitude?: number | null;
+  target_longitude?: number | null;
+  corridor_radius_meters?: number | null;
+  road_distance_meters?: number | null;
+  route_coordinates?: number[][] | null;
+  road_available?: boolean;
   delivery_fee_paise: number;
   min_order_paise: number;
   estimated_delivery_minutes: number | null;
@@ -210,6 +217,8 @@ export interface DeliveryCheckResponse {
   delivery_fee_paise: number;
   min_order_paise: number;
   estimated_delivery_minutes: number | null;
+  road_verified?: boolean | null;
+  road_distance_meters?: number | null;
   reason: string | null;
 }
 

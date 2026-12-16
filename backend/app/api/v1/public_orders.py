@@ -38,7 +38,7 @@ from app.schemas.order import (
     OrderStatusHistoryResponse,
     PublicOrderResponse,
 )
-from app.services.geospatial import find_matching_delivery_zone
+from app.services.geospatial import find_matching_delivery_zone_with_reason
 from app.services.notification_service import dispatch_notification
 from app.services.pricing import compute_order_pricing, to_quote_response
 from app.services.ws_manager import ws_manager
@@ -129,11 +129,18 @@ def quote_cart(
                 message="Home delivery is currently disabled.",
                 status_code=status.HTTP_409_CONFLICT,
             )
-        zone = find_matching_delivery_zone(db, restaurant.id, payload.latitude, payload.longitude)
+        zone, failure_reason = find_matching_delivery_zone_with_reason(
+            db,
+            restaurant.id,
+            payload.latitude,
+            payload.longitude,
+            restaurant_location=restaurant.location,
+            verify_road=False,
+        )
         if zone is None:
             raise AppError(
                 code="DELIVERY_OUT_OF_ZONE",
-                message="Selected location is outside our active delivery area.",
+                message=failure_reason or "Selected location is outside our active delivery area.",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
         delivery_fee_paise = zone.delivery_fee_paise
@@ -267,16 +274,18 @@ def create_public_order(
                 message="Please select your delivery location on the map.",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
-        matched_zone = find_matching_delivery_zone(
+        matched_zone, failure_reason = find_matching_delivery_zone_with_reason(
             db,
             restaurant.id,
             payload.delivery_address.latitude,
             payload.delivery_address.longitude,
+            restaurant_location=restaurant.location,
+            verify_road=True,
         )
         if matched_zone is None:
             raise AppError(
                 code="DELIVERY_OUT_OF_ZONE",
-                message="Selected location is outside our active delivery area.",
+                message=failure_reason or "Selected location is outside our active delivery area.",
                 status_code=status.HTTP_400_BAD_REQUEST,
             )
         delivery_snapshot = {

@@ -126,9 +126,16 @@ class AppTheme {
       chipTheme: ChipThemeData(
         backgroundColor: Colors.white,
         selectedColor: AppColors.ink,
+        checkmarkColor: Colors.white,
         side: const BorderSide(color: AppColors.border),
         shape: const StadiumBorder(),
-        labelStyle: const TextStyle(fontWeight: FontWeight.w600, color: AppColors.ink),
+        labelStyle: WidgetStateTextStyle.resolveWith(
+          (s) => TextStyle(
+            fontWeight: FontWeight.w600,
+            color: s.contains(WidgetState.selected) ? Colors.white : AppColors.ink,
+          ),
+        ),
+        secondaryLabelStyle: const TextStyle(fontWeight: FontWeight.w600, color: Colors.white),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       ),
       switchTheme: SwitchThemeData(

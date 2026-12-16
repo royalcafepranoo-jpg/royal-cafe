@@ -577,5 +577,129 @@ void main() {
       ),
     );
     expect(find.text('Regular · 7th visit'), findsOneWidget);
+
+    // VisitBadge keeps a warm golden tint while staying readable on light cards.
+    final badgeText = tester.widget<Text>(find.text('Regular · 7th visit'));
+    expect(badgeText.style?.color, const Color(0xFF92400E));
+  });
+
+  test('RoadCorridorPreviewModel and DeliveryZoneModel parse road-corridor payloads', () {
+    final preview = RoadCorridorPreviewModel.fromJson({
+      'road_available': true,
+      'origin_latitude': 33.0950,
+      'origin_longitude': 75.6000,
+      'target_latitude': 33.0970,
+      'target_longitude': 75.6150,
+      'corridor_radius_meters': 200,
+      'road_distance_meters': 1650,
+      'estimated_travel_minutes': 18,
+      'route_coordinates': [
+        [75.6000, 33.0950],
+        [75.6150, 33.0970],
+      ],
+      'boundary': {
+        'type': 'Polygon',
+        'coordinates': [
+          [
+            [75.599, 33.094],
+            [75.616, 33.094],
+            [75.616, 33.098],
+            [75.599, 33.098],
+            [75.599, 33.094],
+          ],
+        ],
+      },
+    });
+    expect(preview.roadAvailable, isTrue);
+    expect(preview.corridorRadiusMeters, 200);
+    expect(preview.roadDistanceMeters, 1650);
+    expect(preview.routeCoordinates.length, 2);
+    expect(preview.boundaryVertices.length, 4);
+
+    final zone = DeliveryZoneModel.fromJson({
+      'id': 'zone-road-1',
+      'name': 'Malnai Road',
+      'zone_type': 'ROAD_CORRIDOR',
+      'target_latitude': 33.0970,
+      'target_longitude': 75.6150,
+      'corridor_radius_meters': 200,
+      'road_distance_meters': 1650,
+      'route_coordinates': [
+        [75.6000, 33.0950],
+        [75.6150, 33.0970],
+      ],
+      'road_available': true,
+      'delivery_fee_paise': 3000,
+      'min_order_paise': 15000,
+      'estimated_delivery_minutes': 18,
+      'is_active': true,
+      'boundary': {
+        'type': 'Polygon',
+        'coordinates': [
+          [
+            [75.599, 33.094],
+            [75.616, 33.094],
+            [75.616, 33.098],
+            [75.599, 33.098],
+            [75.599, 33.094],
+          ],
+        ],
+      },
+    });
+    expect(zone.isRoadCorridor, isTrue);
+    expect(zone.roadAvailable, isTrue);
+    expect(zone.roadDistanceMeters, 1650);
+  });
+
+  testWidgets('Incoming overlay selected prep chip uses readable white label and colors table/customer', (
+    tester,
+  ) async {
+    final base = _sampleOrder();
+    final dineIn = OwnerOrderModel.fromJson({
+      'id': base.id,
+      'order_number': base.orderNumber,
+      'order_type': 'DINE_IN',
+      'status': 'PENDING',
+      'customer_name': 'Priya',
+      'customer_phone': '',
+      'table_number': 'Table 2',
+      'payment_method': 'COD',
+      'payment_status': 'COD_PENDING',
+      'created_at': '2026-12-15T11:30:00Z',
+    });
+    final state = OrdersState(orders: [dineIn], isLoading: false, isWsConnected: true);
+    final container = ProviderContainer(
+      overrides: [ordersControllerProvider.overrideWith(() => _FakeOrdersController(state))],
+    );
+    addTearDown(container.dispose);
+
+    container.read(incomingOrderAlertQueueProvider.notifier).enqueue(
+          IncomingOrderAlertMeta(
+            orderId: dineIn.id,
+            title: 'New DINE IN Order #${dineIn.orderNumber}',
+            body: 'Priya placed an order.',
+            orderNumber: dineIn.orderNumber,
+            orderType: dineIn.orderType,
+            receivedAt: DateTime.now(),
+          ),
+        );
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(theme: AppTheme.light(), home: const IncomingOrderBlockingOverlay()),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('DINE-IN · TABLE 2'), findsOneWidget);
+    expect(find.text('Priya'), findsOneWidget);
+
+    final selectedChip = tester.widget<ChoiceChip>(
+      find.ancestor(of: find.text('20 mins'), matching: find.byType(ChoiceChip)),
+    );
+    expect(selectedChip.selected, isTrue);
+    expect(selectedChip.labelStyle?.color, Colors.white);
+    expect(selectedChip.selectedColor, AppColors.info);
   });
 }

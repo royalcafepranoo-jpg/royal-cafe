@@ -43,6 +43,10 @@ class Settings(BaseSettings):
 
     map_provider: Literal["osm", "google", "mapbox"] = "osm"
     map_public_api_key: str = ""
+    osrm_base_url: str = "https://router.project-osrm.org"
+    osrm_fallback_url: str = "https://routing.openstreetmap.de/routed-car"
+    road_corridor_default_radius_meters: int = 200
+    road_snap_max_distance_meters: int = 250
 
     payment_provider: Literal["mock", "razorpay"] = "mock"
     razorpay_key_id: str = ""

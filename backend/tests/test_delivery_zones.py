@@ -220,3 +220,194 @@ def test_delivery_order_enforces_polygon_and_min_order(
     )
     assert assignment is not None
     assert assignment.status == "PENDING"
+
+
+def test_hilly_road_corridor_preview_create_200m_buffer_and_road_availability(
+    client: TestClient,
+    db_session: Session,
+    seeded_owner: tuple[Restaurant, User],
+    monkeypatch,
+) -> None:
+    from geoalchemy2.elements import WKTElement
+
+    from app.services import road_routing
+
+    restaurant, owner = seeded_owner
+    # Set restaurant near Magga Morh, Pranoo, Doda (hilly NH-244 terrain)
+    restaurant.location = WKTElement("POINT(75.6000 33.0950)", srid=4326)
+    cat = Category(restaurant_id=restaurant.id, name="Biryani", sort_order=1)
+    db_session.add(cat)
+    db_session.flush()
+    item = MenuItem(
+        restaurant_id=restaurant.id,
+        category_id=cat.id,
+        name="Veg Dum Biryani",
+        base_price_paise=25000,
+        dietary_type="VEG",
+    )
+    db_session.add(item)
+    db_session.commit()
+    headers = _auth_header(owner)
+
+    # Winding hilly road from restaurant (75.6000, 33.0950) east-northeast (~1.4 km)
+    road_coords = [
+        [75.6000, 33.0950],
+        [75.6050, 33.0960],
+        [75.6100, 33.0955],
+        [75.6150, 33.0970],
+    ]
+
+    route_state = {"road_ok": True, "customer_ok": True}
+
+    def fake_fetch_driving_road(
+        origin_lat: float,
+        origin_lng: float,
+        dest_lat: float,
+        dest_lng: float,
+        **_kwargs,
+    ) -> road_routing.RoadRouteResult:
+        # Unreachable ridge spot marked by owner (far south-west off-road)
+        if dest_lat < 33.0800 or not route_state["road_ok"]:
+            return road_routing.RoadRouteResult(
+                road_available=False,
+                reason="No drivable road connects the restaurant to this place.",
+            )
+        # Simulated cross-gorge spot within 200 m as crow flies but no road connection
+        if not route_state["customer_ok"]:
+            return road_routing.RoadRouteResult(
+                road_available=False,
+                reason="No drivable road connects to this location.",
+            )
+        return road_routing.RoadRouteResult(
+            road_available=True,
+            distance_meters=1650,
+            duration_minutes=18,
+            coordinates=road_coords,
+        )
+
+    monkeypatch.setattr(road_routing, "fetch_driving_road", fake_fetch_driving_road)
+
+    # 1. Preview fails cleanly when no road reaches the marked spot
+    no_road_preview = client.post(
+        "/api/v1/owner/delivery-zones/preview-road",
+        headers=headers,
+        json={"target_latitude": 33.0700, "target_longitude": 75.5900},
+    )
+    assert no_road_preview.status_code == 200
+    assert no_road_preview.json()["road_available"] is False
+
+    # Saving a disconnected place is rejected
+    no_road_create = client.post(
+        "/api/v1/owner/delivery-zones/road-corridor",
+        headers=headers,
+        json={
+            "name": "Off-road Ridge",
+            "target_latitude": 33.0700,
+            "target_longitude": 75.5900,
+            "delivery_fee_paise": 5000,
+        },
+    )
+    assert no_road_create.status_code == 400
+    assert no_road_create.json()["error"]["code"] == "NO_ROAD_AVAILABLE"
+
+    # 2. Preview + Save a valid marked road place (200m buffer around road)
+    preview_ok = client.post(
+        "/api/v1/owner/delivery-zones/preview-road",
+        headers=headers,
+        json={
+            "target_latitude": 33.0970,
+            "target_longitude": 75.6150,
+            "corridor_radius_meters": 200,
+        },
+    )
+    assert preview_ok.status_code == 200
+    pdata = preview_ok.json()
+    assert pdata["road_available"] is True
+    assert pdata["road_distance_meters"] == 1650
+    assert len(pdata["route_coordinates"]) == 4
+    assert pdata["boundary"]["type"] == "Polygon"
+
+    created_zone = client.post(
+        "/api/v1/owner/delivery-zones/road-corridor",
+        headers=headers,
+        json={
+            "name": "Malnai Road",
+            "target_latitude": 33.0970,
+            "target_longitude": 75.6150,
+            "corridor_radius_meters": 200,
+            "delivery_fee_paise": 3000,
+            "min_order_paise": 15000,
+        },
+    )
+    assert created_zone.status_code == 201, created_zone.text
+    zone_data = created_zone.json()
+    assert zone_data["zone_type"] == "ROAD_CORRIDOR"
+    assert zone_data["corridor_radius_meters"] == 200
+    assert zone_data["road_distance_meters"] == 1650
+    assert zone_data["road_available"] is True
+
+    # 3. Customer ~140m off the road (within 200m corridor) is eligible (~0.00125 deg lat)
+    near_road = client.post(
+        "/api/v1/public/delivery/check",
+        json={"latitude": 33.0955 + 0.00125, "longitude": 75.6100},
+    )
+    assert near_road.status_code == 200
+    assert near_road.json()["eligible"] is True
+    assert near_road.json()["road_verified"] is True
+    assert near_road.json()["zone_name"] == "Malnai Road"
+
+    # 4. Customer ~350m off the road (outside 200m corridor) is ineligible
+    far_off_road = client.post(
+        "/api/v1/public/delivery/check",
+        json={"latitude": 33.0955 + 0.0032, "longitude": 75.6100},
+    )
+    assert far_off_road.status_code == 200
+    assert far_off_road.json()["eligible"] is False
+
+    # 5. Customer inside 200m crow-flies but with no connecting road is ineligible
+    route_state["customer_ok"] = False
+    no_conn = client.post(
+        "/api/v1/public/delivery/check",
+        json={"latitude": 33.0955 + 0.0010, "longitude": 75.6100},
+    )
+    assert no_conn.status_code == 200
+    assert no_conn.json()["eligible"] is False
+    assert "No drivable road" in no_conn.json()["reason"]
+    route_state["customer_ok"] = True
+
+    # 6. Place an actual delivery order on that road corridor
+    order_res = client.post(
+        "/api/v1/public/orders",
+        headers={"Idempotency-Key": "road-corridor-order-001"},
+        json={
+            "order_type": "DELIVERY",
+            "payment_method": "COD",
+            "customer_name": "Tariq",
+            "customer_phone": "9876543210",
+            "delivery_address": {
+                "address_line1": "Near Malnai Turn",
+                "latitude": 33.0968,
+                "longitude": 75.6145,
+            },
+            "items": [{"menu_item_id": str(item.id), "quantity": 1}],
+        },
+    )
+    assert order_res.status_code == 201, order_res.text
+    assert order_res.json()["delivery_fee_paise"] == 3000
+
+    # 7. Refreshing road availability disables the zone if the road is no longer connected
+    route_state["road_ok"] = False
+    refreshed = client.post(
+        f"/api/v1/owner/delivery-zones/{zone_data['id']}/refresh-road",
+        headers=headers,
+    )
+    assert refreshed.status_code == 200
+    assert refreshed.json()["road_available"] is False
+    assert refreshed.json()["is_active"] is False
+
+    after_close = client.post(
+        "/api/v1/public/delivery/check",
+        json={"latitude": 33.0968, "longitude": 75.6145},
+    )
+    assert after_close.status_code == 200
+    assert after_close.json()["eligible"] is False

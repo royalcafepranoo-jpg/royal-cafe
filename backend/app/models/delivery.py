@@ -5,16 +5,16 @@ from typing import Any
 from uuid import UUID
 
 from geoalchemy2 import Geometry
-from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, CheckConstraint, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
 from app.models.enums import DeliveryStatus
-from app.models.mixins import SoftDeleteMixin, TimestampMixin, UUIDMixin
+from app.models.mixins import JSONType, SoftDeleteMixin, TimestampMixin, UUIDMixin
 
 
 class DeliveryZone(UUIDMixin, TimestampMixin, SoftDeleteMixin, Base):
-    """Owner-drawn polygon boundary for delivery eligibility and fee calculation."""
+    """Owner-drawn polygon or road-corridor delivery boundary and fee calculation."""
 
     __tablename__ = "delivery_zones"
     __table_args__ = (
@@ -26,9 +26,16 @@ class DeliveryZone(UUIDMixin, TimestampMixin, SoftDeleteMixin, Base):
         ForeignKey("restaurants.id"), nullable=False, index=True
     )
     name: Mapped[str] = mapped_column(String(100), nullable=False)
+    zone_type: Mapped[str] = mapped_column(String(24), default="POLYGON", nullable=False)
     boundary: Mapped[Any] = mapped_column(
         Geometry(geometry_type="POLYGON", srid=4326, spatial_index=True), nullable=False
     )
+    target_latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    target_longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    corridor_radius_meters: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    road_distance_meters: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    route_coordinates: Mapped[list[list[float]] | None] = mapped_column(JSONType, nullable=True)
+    road_available: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     delivery_fee_paise: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     min_order_paise: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     estimated_delivery_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)

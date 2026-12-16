@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/order_highlights.dart';
 import '../../core/widgets/visit_badge.dart';
 import '../../core/widgets/state_views.dart';
 import '../../core/utils/formatters.dart';
@@ -301,23 +302,26 @@ class _OrderSummaryCardState extends ConsumerState<_OrderSummaryCard> {
                 spacing: 8,
                 runSpacing: 4,
                 children: [
-                  _Pill(label: orderTypeLabel(order.orderType), icon: _orderTypeIcon(order.orderType)),
+                  OrderChannelPill(orderType: order.orderType, tableNumber: order.tableNumber),
                   _Pill(label: paymentLabel(order.paymentMethod, order.paymentStatus)),
                   if (order.visitNumber != null) VisitBadge(visitNumber: order.visitNumber),
                 ],
               ),
               const SizedBox(height: 10),
-              Text(
-                customerLine(order),
-                style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+              CustomerHighlight(
+                name: order.customerName,
+                phone: order.hasPhone ? order.customerPhone : null,
+                fontSize: 14,
               ),
-              const SizedBox(height: 4),
-              Text(
-                locationLine,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13, color: AppColors.muted),
-              ),
+              if (order.orderType != 'DINE_IN') ...[
+                const SizedBox(height: 4),
+                Text(
+                  locationLine,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 13, color: AppColors.muted),
+                ),
+              ],
               const SizedBox(height: 10),
               Text(
                 order.items.map((i) => '${i.quantity}× ${i.itemNameSnapshot}').join(', '),
@@ -368,12 +372,6 @@ class _OrderSummaryCardState extends ConsumerState<_OrderSummaryCard> {
     );
   }
 }
-
-IconData _orderTypeIcon(String orderType) => switch (orderType) {
-      'DINE_IN' => Icons.table_restaurant_outlined,
-      'DELIVERY' => Icons.delivery_dining_outlined,
-      _ => Icons.shopping_bag_outlined,
-    };
 
 /// "4 min ago · 7:42 PM" plus, while cooking, a prep countdown that turns
 /// amber near the promised time and red once it is late. New orders turn
@@ -471,10 +469,9 @@ class _StatusBadge extends StatelessWidget {
 }
 
 class _Pill extends StatelessWidget {
-  const _Pill({required this.label, this.icon});
+  const _Pill({required this.label});
 
   final String label;
-  final IconData? icon;
 
   @override
   Widget build(BuildContext context) {
@@ -485,16 +482,7 @@ class _Pill extends StatelessWidget {
         borderRadius: BorderRadius.circular(6),
         border: Border.all(color: AppColors.border),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 14, color: AppColors.ink),
-            const SizedBox(width: 4),
-          ],
-          Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
-        ],
-      ),
+      child: Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
     );
   }
 }

@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../../core/network/dio_client.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/order_highlights.dart';
 import '../../core/widgets/visit_badge.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/order_labels.dart';
@@ -89,16 +90,9 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
             children: [
               Text('Select estimated preparation time for ${order.orderNumber}:'),
               const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [10, 15, 20, 30, 45].map((mins) {
-                  return ChoiceChip(
-                    label: Text('$mins mins'),
-                    selected: selectedMinutes == mins,
-                    onSelected: (_) => setDialogState(() => selectedMinutes = mins),
-                  );
-                }).toList(),
+              PrepTimeChips(
+                selectedMinutes: selectedMinutes,
+                onSelected: (mins) => setDialogState(() => selectedMinutes = mins),
               ),
             ],
           ),
@@ -212,10 +206,7 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                           color: AppColors.accentDark,
                         ),
                       ),
-                      Text(
-                        orderTypeLabel(order.orderType),
-                        style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                      ),
+                      OrderChannelPill(orderType: order.orderType, tableNumber: order.tableNumber),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -258,8 +249,14 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(order.customerName,
-                                style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                            Text(
+                              order.customerName,
+                              style: const TextStyle(
+                                fontSize: 16,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF1E40AF),
+                              ),
+                            ),
                             Text(order.hasPhone ? order.customerPhone : 'No phone given (table order)',
                                 style: const TextStyle(fontSize: 13, color: AppColors.muted)),
                             if (order.visitNumber != null) ...[
@@ -284,8 +281,30 @@ class _OrderDetailScreenState extends ConsumerState<OrderDetailScreen> {
                   ),
                   const SizedBox(height: 10),
                   if (order.orderType == 'DINE_IN')
-                    Text('Table: ${order.tableNumber ?? 'Unknown'}',
-                        style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFD1FAE5),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(color: const Color(0xFFA7F3D0)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.table_restaurant_rounded,
+                              size: 16, color: Color(0xFF047857)),
+                          const SizedBox(width: 6),
+                          Text(
+                            'Table: ${order.tableNumber ?? 'Unknown'}',
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF047857),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   if (order.orderType == 'DELIVERY')
                     Text(order.formattedDeliveryAddress, style: const TextStyle(fontSize: 14)),
                   if (order.specialInstructions != null && order.specialInstructions!.isNotEmpty) ...[

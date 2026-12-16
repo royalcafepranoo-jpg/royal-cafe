@@ -110,19 +110,47 @@ export default function DeliveryMapPicker({
           .addTo(map);
       }
 
-      // Draw active delivery polygon boundaries
+      // Draw active delivery corridors / polygon boundaries
       for (const zone of zones) {
+        const isRoad = zone.zone_type === "ROAD_CORRIDOR";
         const latLngRings = zone.boundary.coordinates.map((ring) =>
           ring.map(([lng, lat]) => [lat, lng] as [number, number]),
         );
+        const radiusLabel = zone.corridor_radius_meters ?? 200;
+        const tooltip = isRoad
+          ? `${zone.name} · Road + ${radiusLabel}m · Delivery ${formatINR(zone.delivery_fee_paise)}`
+          : `${zone.name} · Delivery ${formatINR(zone.delivery_fee_paise)}`;
         L.polygon(latLngRings, {
-          color: "#B45309",
+          color: isRoad ? "#047857" : "#B45309",
           weight: 2,
-          fillColor: "#B45309",
-          fillOpacity: 0.1,
+          fillColor: isRoad ? "#10B981" : "#B45309",
+          fillOpacity: isRoad ? 0.16 : 0.1,
         })
-          .bindTooltip(`${zone.name} · Delivery ${formatINR(zone.delivery_fee_paise)}`)
+          .bindTooltip(tooltip)
           .addTo(map);
+
+        if (isRoad && zone.route_coordinates && zone.route_coordinates.length >= 2) {
+          const routeLatLngs = zone.route_coordinates.map(
+            ([lng, lat]) => [lat, lng] as [number, number],
+          );
+          L.polyline(routeLatLngs, {
+            color: "#065F46",
+            weight: 4,
+            opacity: 0.9,
+          }).addTo(map);
+        }
+
+        if (isRoad && zone.target_latitude != null && zone.target_longitude != null) {
+          L.circleMarker([zone.target_latitude, zone.target_longitude], {
+            radius: 6,
+            color: "#FFFFFF",
+            weight: 2,
+            fillColor: "#047857",
+            fillOpacity: 1,
+          })
+            .bindTooltip(`${zone.name} (marked place)`)
+            .addTo(map);
+        }
       }
 
       const placePin = (lat: number, lng: number) => {
@@ -216,12 +244,22 @@ export default function DeliveryMapPicker({
     setSearching(true);
     setGeoError(null);
     try {
-      const qs = new URLSearchParams({
+      const params: Record<string, string> = {
         q: searchText.trim(),
         format: "json",
         limit: "1",
         countrycodes: "in",
-      }).toString();
+      };
+      if (restaurant?.latitude != null && restaurant?.longitude != null) {
+        const d = 0.35;
+        params.viewbox = [
+          restaurant.longitude - d,
+          restaurant.latitude + d,
+          restaurant.longitude + d,
+          restaurant.latitude - d,
+        ].join(",");
+      }
+      const qs = new URLSearchParams(params).toString();
       const res = await fetch(`https://nominatim.openstreetmap.org/search?${qs}`);
       const results = (await res.json()) as Array<{ lat: string; lon: string }>;
       if (!results.length) {
@@ -288,7 +326,9 @@ export default function DeliveryMapPicker({
         <span>
           {latitude !== null && longitude !== null
             ? `Pinned at ${latitude.toFixed(5)}, ${longitude.toFixed(5)} (drag pin or tap map to adjust)`
-            : "Tap anywhere inside the shaded delivery zone on the map to set your pin."}
+            : zones.some((z) => z.zone_type === "ROAD_CORRIDOR")
+              ? "Tap along a highlighted delivery road (within 200m of the road) to set your pin."
+              : "Tap anywhere inside the shaded delivery zone on the map to set your pin."}
         </span>
       </p>
 

@@ -225,7 +225,14 @@ class DeliveryZoneModel {
   const DeliveryZoneModel({
     required this.id,
     required this.name,
+    this.zoneType = 'POLYGON',
     required this.vertices,
+    this.targetLatitude,
+    this.targetLongitude,
+    this.corridorRadiusMeters,
+    this.roadDistanceMeters,
+    this.routeCoordinates = const [],
+    this.roadAvailable = true,
     required this.deliveryFeePaise,
     required this.minOrderPaise,
     required this.estimatedDeliveryMinutes,
@@ -234,24 +241,26 @@ class DeliveryZoneModel {
 
   final String id;
   final String name;
+  final String zoneType;
   final List<LatLng> vertices;
+  final double? targetLatitude;
+  final double? targetLongitude;
+  final int? corridorRadiusMeters;
+  final int? roadDistanceMeters;
+  final List<LatLng> routeCoordinates;
+  final bool roadAvailable;
   final int deliveryFeePaise;
   final int minOrderPaise;
   final int? estimatedDeliveryMinutes;
   final bool isActive;
 
+  bool get isRoadCorridor => zoneType == 'ROAD_CORRIDOR';
+
   factory DeliveryZoneModel.fromJson(Map<String, dynamic> json) {
     final boundary = json['boundary'] as Map<String, dynamic>? ?? const {};
     final coords = boundary['coordinates'] as List<dynamic>? ?? const [];
     final outerRing = coords.isNotEmpty ? (coords.first as List<dynamic>) : const [];
-    final points = <LatLng>[];
-    for (final rawPt in outerRing) {
-      if (rawPt is List<dynamic> && rawPt.length >= 2) {
-        final lng = (rawPt[0] as num).toDouble();
-        final lat = (rawPt[1] as num).toDouble();
-        points.add(LatLng(lat, lng));
-      }
-    }
+    final points = _parseLatLngList(outerRing);
     // Strip closing duplicate vertex for interactive vertex editing
     if (points.length >= 2 &&
         points.first.latitude == points.last.latitude &&
@@ -259,15 +268,36 @@ class DeliveryZoneModel {
       points.removeLast();
     }
 
+    final rawRoute = json['route_coordinates'] as List<dynamic>? ?? const [];
+
     return DeliveryZoneModel(
       id: json['id'] as String,
       name: json['name'] as String,
+      zoneType: json['zone_type'] as String? ?? 'POLYGON',
       vertices: points,
+      targetLatitude: (json['target_latitude'] as num?)?.toDouble(),
+      targetLongitude: (json['target_longitude'] as num?)?.toDouble(),
+      corridorRadiusMeters: json['corridor_radius_meters'] as int?,
+      roadDistanceMeters: json['road_distance_meters'] as int?,
+      routeCoordinates: _parseLatLngList(rawRoute),
+      roadAvailable: json['road_available'] as bool? ?? true,
       deliveryFeePaise: json['delivery_fee_paise'] as int? ?? 0,
       minOrderPaise: json['min_order_paise'] as int? ?? 0,
       estimatedDeliveryMinutes: json['estimated_delivery_minutes'] as int?,
       isActive: json['is_active'] as bool? ?? true,
     );
+  }
+
+  static List<LatLng> _parseLatLngList(List<dynamic> rawCoords) {
+    final points = <LatLng>[];
+    for (final rawPt in rawCoords) {
+      if (rawPt is List<dynamic> && rawPt.length >= 2) {
+        final lng = (rawPt[0] as num).toDouble();
+        final lat = (rawPt[1] as num).toDouble();
+        points.add(LatLng(lat, lng));
+      }
+    }
+    return points;
   }
 
   static Map<String, dynamic> toGeoJsonPolygon(List<LatLng> vertices) {
@@ -279,6 +309,60 @@ class DeliveryZoneModel {
       'type': 'Polygon',
       'coordinates': [ring],
     };
+  }
+}
+
+class RoadCorridorPreviewModel {
+  const RoadCorridorPreviewModel({
+    required this.roadAvailable,
+    this.reason,
+    required this.originLatitude,
+    required this.originLongitude,
+    required this.targetLatitude,
+    required this.targetLongitude,
+    required this.corridorRadiusMeters,
+    required this.roadDistanceMeters,
+    this.estimatedTravelMinutes,
+    required this.routeCoordinates,
+    required this.boundaryVertices,
+  });
+
+  final bool roadAvailable;
+  final String? reason;
+  final double originLatitude;
+  final double originLongitude;
+  final double targetLatitude;
+  final double targetLongitude;
+  final int corridorRadiusMeters;
+  final int roadDistanceMeters;
+  final int? estimatedTravelMinutes;
+  final List<LatLng> routeCoordinates;
+  final List<LatLng> boundaryVertices;
+
+  factory RoadCorridorPreviewModel.fromJson(Map<String, dynamic> json) {
+    final boundary = json['boundary'] as Map<String, dynamic>?;
+    final coords = boundary?['coordinates'] as List<dynamic>? ?? const [];
+    final outerRing = coords.isNotEmpty ? (coords.first as List<dynamic>) : const [];
+    final polyPoints = DeliveryZoneModel._parseLatLngList(outerRing);
+    if (polyPoints.length >= 2 &&
+        polyPoints.first.latitude == polyPoints.last.latitude &&
+        polyPoints.first.longitude == polyPoints.last.longitude) {
+      polyPoints.removeLast();
+    }
+    final rawRoute = json['route_coordinates'] as List<dynamic>? ?? const [];
+    return RoadCorridorPreviewModel(
+      roadAvailable: json['road_available'] as bool? ?? false,
+      reason: json['reason'] as String?,
+      originLatitude: (json['origin_latitude'] as num).toDouble(),
+      originLongitude: (json['origin_longitude'] as num).toDouble(),
+      targetLatitude: (json['target_latitude'] as num).toDouble(),
+      targetLongitude: (json['target_longitude'] as num).toDouble(),
+      corridorRadiusMeters: json['corridor_radius_meters'] as int? ?? 200,
+      roadDistanceMeters: json['road_distance_meters'] as int? ?? 0,
+      estimatedTravelMinutes: json['estimated_travel_minutes'] as int?,
+      routeCoordinates: DeliveryZoneModel._parseLatLngList(rawRoute),
+      boundaryVertices: polyPoints,
+    );
   }
 }
 

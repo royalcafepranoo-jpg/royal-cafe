@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/network/dio_client.dart';
 import '../../core/notifications/order_alert_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/order_highlights.dart';
 import '../../core/widgets/visit_badge.dart';
 import '../../core/utils/formatters.dart';
 import '../../core/utils/order_labels.dart';
@@ -197,14 +198,6 @@ class _IncomingOrderBlockingOverlayState extends ConsumerState<IncomingOrderBloc
 
     final orderTitle = order?.orderNumber ??
         (meta.orderNumber.isNotEmpty ? meta.orderNumber : meta.title);
-    final channelLabel = order != null
-        ? switch (order.orderType) {
-            'DINE_IN' =>
-              order.tableNumber != null ? 'DINE IN · ${order.tableNumber}' : 'DINE IN',
-            'DELIVERY' => 'HOME DELIVERY',
-            _ => 'TAKEAWAY',
-          }
-        : meta.orderType.replaceAll('_', ' ');
 
     return PopScope(
       canPop: false,
@@ -226,7 +219,7 @@ class _IncomingOrderBlockingOverlayState extends ConsumerState<IncomingOrderBloc
                     padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
                     decoration: BoxDecoration(
                       color: tint,
-                      border: const Border(bottom: BorderSide(color: AppColors.gold, width: 2)),
+                      border: const Border(bottom: BorderSide(color: Colors.white24, width: 1.5)),
                     ),
                     child: Row(
                       children: [
@@ -298,31 +291,20 @@ class _IncomingOrderBlockingOverlayState extends ConsumerState<IncomingOrderBloc
                                       ),
                                     ),
                                   ),
-                                  if (channelLabel.isNotEmpty)
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 5),
-                                      decoration: BoxDecoration(
-                                        color: AppColors.gold.withValues(alpha: 0.2),
-                                        borderRadius: BorderRadius.circular(8),
-                                      ),
-                                      child: Text(
-                                        channelLabel,
-                                        style: const TextStyle(
-                                          color: AppColors.accent,
-                                          fontWeight: FontWeight.w800,
-                                          fontSize: 12,
-                                        ),
-                                      ),
+                                  if (order != null || meta.orderType.isNotEmpty)
+                                    OrderChannelPill(
+                                      orderType: order?.orderType ?? meta.orderType,
+                                      tableNumber: order?.tableNumber,
+                                      uppercase: true,
                                     ),
                                 ],
                               ),
                               const SizedBox(height: 10),
                               if (order != null) ...[
-                                Text(
-                                  customerLine(order),
-                                  style: const TextStyle(
-                                      fontSize: 15, fontWeight: FontWeight.w600),
+                                CustomerHighlight(
+                                  name: order.customerName,
+                                  phone: order.hasPhone ? order.customerPhone : null,
+                                  fontSize: 15,
                                 ),
                                 if (order.visitNumber != null) ...[
                                   const SizedBox(height: 6),
@@ -448,18 +430,11 @@ class _IncomingOrderBlockingOverlayState extends ConsumerState<IncomingOrderBloc
                                 style: TextStyle(fontWeight: FontWeight.w700),
                               ),
                               const SizedBox(height: 10),
-                              Wrap(
-                                spacing: 8,
-                                runSpacing: 8,
-                                children: [10, 15, 20, 30, 45].map((mins) {
-                                  return ChoiceChip(
-                                    label: Text('$mins mins'),
-                                    selected: _selectedPrepMinutes == mins,
-                                    onSelected: _busy
-                                        ? null
-                                        : (_) => setState(() => _selectedPrepMinutes = mins),
-                                  );
-                                }).toList(),
+                              PrepTimeChips(
+                                selectedMinutes: _selectedPrepMinutes,
+                                onSelected: _busy
+                                    ? null
+                                    : (mins) => setState(() => _selectedPrepMinutes = mins),
                               ),
                             ],
                           ),

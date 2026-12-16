@@ -53,11 +53,51 @@ class DeliveryZoneUpdate(BaseModel):
 class DeliveryZoneResponse(BaseModel):
     id: UUID
     name: str
+    zone_type: Literal["POLYGON", "ROAD_CORRIDOR"] = "POLYGON"
     boundary: GeoJSONPolygon
+    target_latitude: float | None = None
+    target_longitude: float | None = None
+    corridor_radius_meters: int | None = None
+    road_distance_meters: int | None = None
+    route_coordinates: list[list[float]] | None = None
+    road_available: bool = True
     delivery_fee_paise: int
     min_order_paise: int
     estimated_delivery_minutes: int | None = None
     is_active: bool
+
+
+class RoadCorridorPreviewRequest(BaseModel):
+    target_latitude: float = Field(ge=-90.0, le=90.0)
+    target_longitude: float = Field(ge=-180.0, le=180.0)
+    corridor_radius_meters: int = Field(default=200, ge=50, le=2000)
+    origin_latitude: float | None = Field(default=None, ge=-90.0, le=90.0)
+    origin_longitude: float | None = Field(default=None, ge=-180.0, le=180.0)
+
+
+class RoadCorridorPreviewResponse(BaseModel):
+    road_available: bool
+    reason: str | None = None
+    origin_latitude: float
+    origin_longitude: float
+    target_latitude: float
+    target_longitude: float
+    corridor_radius_meters: int = 200
+    road_distance_meters: int = 0
+    estimated_travel_minutes: int | None = None
+    route_coordinates: list[list[float]] | None = None
+    boundary: GeoJSONPolygon | None = None
+
+
+class RoadCorridorZoneCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    target_latitude: float = Field(ge=-90.0, le=90.0)
+    target_longitude: float = Field(ge=-180.0, le=180.0)
+    corridor_radius_meters: int = Field(default=200, ge=50, le=2000)
+    delivery_fee_paise: int = Field(default=0, ge=0, le=500000)
+    min_order_paise: int = Field(default=0, ge=0, le=5000000)
+    estimated_delivery_minutes: int | None = Field(default=None, ge=5, le=240)
+    is_active: bool = True
 
 
 class DeliveryCheckRequest(BaseModel):
@@ -72,4 +112,6 @@ class DeliveryCheckResponse(BaseModel):
     delivery_fee_paise: int = 0
     min_order_paise: int = 0
     estimated_delivery_minutes: int | None = None
+    road_verified: bool | None = None
+    road_distance_meters: int | None = None
     reason: str | None = None
