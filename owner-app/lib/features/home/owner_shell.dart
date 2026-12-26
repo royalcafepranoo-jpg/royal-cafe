@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -46,7 +48,7 @@ class _OwnerShellState extends ConsumerState<OwnerShell> with WidgetsBindingObse
           }
         },
       );
-      await alertService.syncFcmTokenWithBackend();
+      unawaited(alertService.syncFcmTokenWithBackend());
       await _refreshPermissionFlags();
       await ref.read(ordersControllerProvider.notifier).startSync();
     });

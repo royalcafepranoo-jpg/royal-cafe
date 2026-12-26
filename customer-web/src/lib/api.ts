@@ -13,11 +13,15 @@ import type {
   PublicQRResolution,
   RestaurantConfig,
   SandboxSimulateResponse,
+  StorefrontSnapshot,
 } from "@/types/api";
 import { accessQuery, type OrderAccess } from "@/lib/guestProfile";
 
 const API_BASE_URL =
   process.env.NEXT_PUBLIC_API_BASE_URL?.replace(/\/$/, "") ?? "http://localhost:8000/api/v1";
+
+const COLD_START_RETRY_DELAYS_MS = [2000, 4000, 6000, 8000, 10000];
+const RETRYABLE_STATUS_CODES = new Set([502, 503, 504]);
 
 export class ApiError extends Error {
   code: string;
@@ -30,32 +34,142 @@ export class ApiError extends Error {
   }
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE_URL}${path}`, {
-    ...init,
-    headers: {
-      "Content-Type": "application/json",
-      ...(init?.headers ?? {}),
-    },
-    cache: "no-store",
-  });
+function isSafeToRetry(path: string, method?: string): boolean {
+  const normalized = (method ?? "GET").toUpperCase();
+  if (normalized === "GET" || normalized === "HEAD" || normalized === "OPTIONS") {
+    return true;
+  }
+  return path === "/public/cart/quote" || path === "/public/delivery/check";
+}
 
-  if (!response.ok) {
-    let code = "REQUEST_FAILED";
-    let message = `Request failed (${response.status})`;
-    try {
-      const data = await response.json();
-      if (data?.error?.message) {
-        code = data.error.code ?? code;
-        message = data.error.message;
-      }
-    } catch {
-      // Non-JSON error body
+function sleep(ms: number, signal?: AbortSignal | null): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason ?? new DOMException("Aborted", "AbortError"));
+      return;
     }
-    throw new ApiError(code, message, response.status);
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new DOMException("Aborted", "AbortError"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+export async function requestJson<T>(
+  path: string,
+  init?: RequestInit,
+  retryDelaysMs: readonly number[] = COLD_START_RETRY_DELAYS_MS,
+): Promise<T> {
+  const canRetry = isSafeToRetry(path, init?.method);
+  const maxAttempts = canRetry ? retryDelaysMs.length + 1 : 1;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    let response: Response;
+    try {
+      response = await fetch(`${API_BASE_URL}${path}`, {
+        ...init,
+        headers: {
+          "Content-Type": "application/json",
+          ...(init?.headers ?? {}),
+        },
+        cache: "no-store",
+      });
+    } catch (err) {
+      if (init?.signal?.aborted) {
+        throw err;
+      }
+      if (attempt < maxAttempts - 1) {
+        await sleep(retryDelaysMs[attempt], init?.signal);
+        continue;
+      }
+      throw new ApiError(
+        "SERVER_UNAVAILABLE",
+        "Could not reach the restaurant server. It may still be waking up — please tap Retry.",
+        0,
+      );
+    }
+
+    if (RETRYABLE_STATUS_CODES.has(response.status) && attempt < maxAttempts - 1) {
+      await sleep(retryDelaysMs[attempt], init?.signal);
+      continue;
+    }
+
+    if (!response.ok) {
+      if (RETRYABLE_STATUS_CODES.has(response.status)) {
+        throw new ApiError(
+          "SERVER_UNAVAILABLE",
+          "Restaurant server is waking up. Please tap Retry in a few seconds.",
+          response.status,
+        );
+      }
+      let code = "REQUEST_FAILED";
+      let message = `Request failed (${response.status})`;
+      try {
+        const data = await response.json();
+        if (data?.error?.message) {
+          code = data.error.code ?? code;
+          message = data.error.message;
+        }
+      } catch {
+        // Non-JSON error body
+      }
+      throw new ApiError(code, message, response.status);
+    }
+
+    return (await response.json()) as T;
   }
 
-  return (await response.json()) as T;
+  throw new ApiError(
+    "SERVER_UNAVAILABLE",
+    "Could not reach the restaurant server. Please try again.",
+    0,
+  );
+}
+
+let snapshotRequest: Promise<StorefrontSnapshot | null> | null = null;
+
+/** Saved storefront data from the website host, or null when there is none. */
+export function fetchSnapshot(): Promise<StorefrontSnapshot | null> {
+  snapshotRequest ??= fetch("/snapshot")
+    .then((res) => (res.ok ? (res.json() as Promise<StorefrontSnapshot | null>) : null))
+    .catch(() => null);
+  return snapshotRequest;
+}
+
+/**
+ * Applies saved data as soon as it arrives, then live data when the API answers.
+ * Saved data never replaces live data. Throws only when neither is available.
+ */
+export async function loadWithSnapshot<T>(
+  live: Promise<T>,
+  saved: Promise<T | null>,
+  apply: (data: T) => void,
+): Promise<void> {
+  let liveApplied = false;
+  let savedApplied = false;
+  const savedDone = saved
+    .then((data) => {
+      if (data === null || liveApplied) return;
+      savedApplied = true;
+      apply(data);
+    })
+    .catch(() => undefined);
+
+  let data: T;
+  try {
+    data = await live;
+  } catch (err) {
+    await savedDone;
+    if (savedApplied) return;
+    throw err;
+  }
+  liveApplied = true;
+  apply(data);
 }
 
 export async function fetchRestaurant(): Promise<RestaurantConfig> {

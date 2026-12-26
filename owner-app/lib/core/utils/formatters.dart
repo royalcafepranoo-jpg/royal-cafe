@@ -34,10 +34,17 @@ String extractApiError(Object error) {
         return errObj['message'] as String;
       }
     }
+    final status = error.response?.statusCode;
+    if (status == 502 || status == 503 || status == 504) {
+      return 'Restaurant server is starting up or temporarily unavailable (HTTP $status). Please try again in a moment.';
+    }
     if (error.type == DioExceptionType.connectionTimeout ||
         error.type == DioExceptionType.receiveTimeout ||
-        error.type == DioExceptionType.connectionError) {
-      return 'Cannot reach restaurant server. Check your connection.';
+        error.type == DioExceptionType.sendTimeout) {
+      return 'Server is taking too long to respond (it may be waking up). Please try again.';
+    }
+    if (error.type == DioExceptionType.connectionError) {
+      return 'Cannot reach restaurant server. Check your internet connection and try again.';
     }
     return error.message ?? 'Network request failed.';
   }

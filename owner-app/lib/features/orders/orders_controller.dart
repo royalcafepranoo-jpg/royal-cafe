@@ -9,6 +9,7 @@ import '../../core/config/app_config.dart';
 import '../../core/network/dio_client.dart';
 import '../../core/notifications/order_alert_service.dart';
 import '../../core/storage/token_storage.dart';
+import '../../core/utils/formatters.dart';
 import '../../models/owner_models.dart';
 
 class OrdersState {
@@ -162,7 +163,7 @@ class OrdersController extends Notifier<OrdersState> {
       if (_disposed) return;
       state = state.copyWith(
         isLoading: false,
-        errorMessage: e.toString(),
+        errorMessage: extractApiError(e),
       );
     }
   }

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
@@ -34,5 +36,39 @@ class SecureTokenStorage implements TokenStorage {
     await _storage.delete(key: _refreshKey);
   }
 }
+
+/// The signed-in owner's profile as last sent by the server, so the app can open
+/// without waiting for it. Best effort: failures just mean a slower start.
+class OwnerProfileCache {
+  const OwnerProfileCache();
+
+  static const _key = 'owner_profile';
+  static const _storage = FlutterSecureStorage(
+    aOptions: AndroidOptions(encryptedSharedPreferences: true),
+  );
+
+  Future<Map<String, dynamic>?> read() async {
+    try {
+      final raw = await _storage.read(key: _key);
+      return raw == null ? null : jsonDecode(raw) as Map<String, dynamic>;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> save(Map<String, dynamic> profile) async {
+    try {
+      await _storage.write(key: _key, value: jsonEncode(profile));
+    } catch (_) {}
+  }
+
+  Future<void> clear() async {
+    try {
+      await _storage.delete(key: _key);
+    } catch (_) {}
+  }
+}
+
+final ownerProfileCacheProvider = Provider<OwnerProfileCache>((ref) => const OwnerProfileCache());
 
 final tokenStorageProvider = Provider<TokenStorage>((ref) => SecureTokenStorage());

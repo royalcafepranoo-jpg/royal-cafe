@@ -16,7 +16,7 @@ import { useEffect, useState } from "react";
 import { DishCard } from "@/components/DishCard";
 import { ItemDetailSheet } from "@/components/ItemDetailSheet";
 import { useStore } from "@/context/StoreContext";
-import { fetchPublicMenu } from "@/lib/api";
+import { fetchPublicMenu, fetchSnapshot, loadWithSnapshot } from "@/lib/api";
 import { HERO_PHOTO, pickBannerImage, pickLogoImage } from "@/lib/dishImages";
 import { resolveMediaUrl } from "@/lib/format";
 import type { MenuItem, OrderType } from "@/types/api";
@@ -39,15 +39,29 @@ export default function HomePage() {
   const [featuredItems, setFeaturedItems] = useState<MenuItem[]>([]);
   const [menuLoading, setMenuLoading] = useState(true);
   const [selectedItem, setSelectedItem] = useState<MenuItem | null>(null);
+  const [slowWakeup, setSlowWakeup] = useState(false);
+
+  useEffect(() => {
+    if (!restaurantLoading) {
+      setSlowWakeup(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowWakeup(true), 3000);
+    return () => window.clearTimeout(timer);
+  }, [restaurantLoading]);
 
   useEffect(() => {
     let active = true;
     setMenuLoading(true);
-    fetchPublicMenu({ featured: true })
-      .then((res) => {
-        if (!active) return;
-        setFeaturedItems(res.items);
-      })
+    const saved = fetchSnapshot().then(
+      (snapshot) => snapshot?.menu.items.filter((item) => item.is_featured) ?? null,
+    );
+    const live = fetchPublicMenu({ featured: true }).then((res) => res.items);
+    loadWithSnapshot(live, saved, (items) => {
+      if (!active) return;
+      setFeaturedItems(items);
+      setMenuLoading(false);
+    })
       .catch(() => {
         if (!active) return;
         setFeaturedItems([]);
@@ -74,6 +88,11 @@ export default function HomePage() {
           <div className="h-28 animate-pulse rounded-xl bg-stone-200" />
           <div className="h-28 animate-pulse rounded-xl bg-stone-200" />
         </div>
+        {slowWakeup && (
+          <p className="text-center text-xs text-brand-muted">
+            Waking up kitchen server — this can take up to a minute…
+          </p>
+        )}
       </div>
     );
   }

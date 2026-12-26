@@ -2,7 +2,7 @@
 
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 
-import { fetchRestaurant } from "@/lib/api";
+import { fetchRestaurant, fetchSnapshot, loadWithSnapshot } from "@/lib/api";
 import { buildCartItemKey, computeCartSubtotalPaise } from "@/lib/format";
 import type {
   CartAddonSelection,
@@ -84,18 +84,21 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     setRestaurantLoading(true);
     setRestaurantError(null);
     try {
-      const cfg = await fetchRestaurant();
-      setRestaurant(cfg);
-      applyRestaurantTheme(cfg);
-      setOrderTypeState((prev) => {
-        if (prev === "DINE_IN") return prev;
-        if (prev === "DELIVERY" && !cfg.delivery_enabled) {
-          return cfg.takeaway_enabled ? "TAKEAWAY" : "DINE_IN";
-        }
-        if (prev === "TAKEAWAY" && !cfg.takeaway_enabled) {
-          return cfg.delivery_enabled ? "DELIVERY" : "DINE_IN";
-        }
-        return prev;
+      const saved = fetchSnapshot().then((snapshot) => snapshot?.restaurant ?? null);
+      await loadWithSnapshot(fetchRestaurant(), saved, (cfg) => {
+        setRestaurant(cfg);
+        applyRestaurantTheme(cfg);
+        setOrderTypeState((prev) => {
+          if (prev === "DINE_IN") return prev;
+          if (prev === "DELIVERY" && !cfg.delivery_enabled) {
+            return cfg.takeaway_enabled ? "TAKEAWAY" : "DINE_IN";
+          }
+          if (prev === "TAKEAWAY" && !cfg.takeaway_enabled) {
+            return cfg.delivery_enabled ? "DELIVERY" : "DINE_IN";
+          }
+          return prev;
+        });
+        setRestaurantLoading(false);
       });
     } catch (err) {
       setRestaurantError(

@@ -285,7 +285,8 @@ class OrderAlertService {
 
       _currentFcmToken = await messaging.getToken();
       if (_currentFcmToken != null) {
-        await syncFcmTokenWithBackend(_currentFcmToken!);
+        // Not awaited: a sleeping server must not hold up the rest of startup.
+        unawaited(syncFcmTokenWithBackend(_currentFcmToken!));
       }
 
       messaging.onTokenRefresh.listen((newToken) {

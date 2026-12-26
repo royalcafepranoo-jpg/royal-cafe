@@ -18,7 +18,9 @@ export function resolveMediaUrl(url: string | null | undefined, fallback: string
   if (url.startsWith("http://") || url.startsWith("https://") || url.startsWith("/images/")) {
     return url;
   }
-  if (url.startsWith("/uploads/") || url.startsWith("/menu-photos/")) {
+  // /menu-photos/ is served by this website (public/menu-photos), so dishes have
+  // pictures even while the API server is waking up.
+  if (url.startsWith("/uploads/")) {
     return `${BACKEND_ORIGIN}${url}`;
   }
   return url;

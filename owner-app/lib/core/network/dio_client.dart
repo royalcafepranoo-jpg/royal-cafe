@@ -6,29 +6,101 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../config/app_config.dart';
 import '../storage/token_storage.dart';
 
-final plainDioProvider = Provider<Dio>((ref) {
-  return Dio(
-    BaseOptions(
+BaseOptions _createBaseDioOptions() => BaseOptions(
       baseUrl: AppConfig.normalizedApiBaseUrl,
-      connectTimeout: const Duration(seconds: 10),
-      receiveTimeout: const Duration(seconds: 15),
+      connectTimeout: const Duration(seconds: 30),
+      receiveTimeout: const Duration(seconds: 65),
+      sendTimeout: const Duration(seconds: 30),
       headers: const {'Content-Type': 'application/json'},
-    ),
-  );
+    );
+
+final plainDioProvider = Provider<Dio>((ref) {
+  final dio = Dio(_createBaseDioOptions());
+  dio.interceptors.add(RetryOnTransientInterceptor(dio: dio));
+  return dio;
 });
 
 final dioProvider = Provider<Dio>((ref) {
-  final dio = Dio(
-    BaseOptions(
-      baseUrl: AppConfig.normalizedApiBaseUrl,
-      connectTimeout: const Duration(seconds: 10),
-      receiveTimeout: const Duration(seconds: 15),
-      headers: const {'Content-Type': 'application/json'},
-    ),
-  );
-  dio.interceptors.add(AuthQueuedInterceptor(ref: ref));
+  final dio = Dio(_createBaseDioOptions());
+  dio.interceptors.addAll([
+    RetryOnTransientInterceptor(dio: dio),
+    AuthQueuedInterceptor(ref: ref),
+  ]);
   return dio;
 });
+
+/// Retries idempotent (and safe auth) requests across Render's cold-start
+/// window (~40s) when the server returns 502/503/504 or drops connections.
+class RetryOnTransientInterceptor extends Interceptor {
+  RetryOnTransientInterceptor({
+    required this.dio,
+    Duration? retryDelay,
+    List<Duration>? retryDelays,
+  }) : retryDelays = retryDelays ??
+            (retryDelay != null ? [retryDelay] : _defaultRetryDelays);
+
+  final Dio dio;
+  final List<Duration> retryDelays;
+
+  static const List<Duration> _defaultRetryDelays = [
+    Duration(seconds: 3),
+    Duration(seconds: 5),
+    Duration(seconds: 7),
+    Duration(seconds: 10),
+    Duration(seconds: 12),
+  ];
+  static const _retryCountKey = '__retryCount';
+
+  bool _isRetryableRequest(RequestOptions options) {
+    final method = options.method.toUpperCase();
+    if (method == 'GET' || method == 'HEAD' || method == 'OPTIONS') {
+      return true;
+    }
+    return method == 'POST' &&
+        (options.path.endsWith('/auth/login') ||
+            options.path.endsWith('/auth/refresh') ||
+            options.path.endsWith('/auth/fcm-token'));
+  }
+
+  bool _isTransientError(DioException err) {
+    if (err.type == DioExceptionType.connectionTimeout ||
+        err.type == DioExceptionType.receiveTimeout ||
+        err.type == DioExceptionType.connectionError) {
+      return true;
+    }
+    final status = err.response?.statusCode;
+    return status == 502 || status == 503 || status == 504;
+  }
+
+  @override
+  Future<void> onError(DioException err, ErrorInterceptorHandler handler) async {
+    final options = err.requestOptions;
+    final attempt = (options.extra[_retryCountKey] as int?) ?? 0;
+    // Receive timeouts already waited ~65s, so only retry those once.
+    final maxAttempts = err.type == DioExceptionType.receiveTimeout ? 1 : retryDelays.length;
+
+    if (attempt < maxAttempts &&
+        options.cancelToken?.isCancelled != true &&
+        _isRetryableRequest(options) &&
+        _isTransientError(err)) {
+      options.extra[_retryCountKey] = attempt + 1;
+      final delay = retryDelays[attempt];
+      if (delay > Duration.zero) {
+        await Future<void>.delayed(delay);
+      }
+      if (options.cancelToken?.isCancelled == true) {
+        return super.onError(err, handler);
+      }
+      try {
+        final response = await dio.fetch<dynamic>(options);
+        return handler.resolve(response);
+      } on DioException catch (retryErr) {
+        return super.onError(retryErr, handler);
+      }
+    }
+    super.onError(err, handler);
+  }
+}
 
 final sessionExpiredProvider = StateProvider<int>((ref) => 0);
 

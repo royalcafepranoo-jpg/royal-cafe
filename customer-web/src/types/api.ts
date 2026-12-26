@@ -86,6 +86,12 @@ export interface PublicMenuResponse {
   items: MenuItem[];
 }
 
+/** Last known storefront data, served by the website itself. */
+export interface StorefrontSnapshot {
+  restaurant: RestaurantConfig;
+  menu: PublicMenuResponse;
+}
+
 export interface CartAddonSelection {
   id: string;
   name: string;

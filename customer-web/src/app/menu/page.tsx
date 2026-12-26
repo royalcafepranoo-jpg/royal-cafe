@@ -5,7 +5,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import { DishCard } from "@/components/DishCard";
 import { ItemDetailSheet } from "@/components/ItemDetailSheet";
-import { fetchPublicMenu } from "@/lib/api";
+import { fetchPublicMenu, fetchSnapshot, loadWithSnapshot } from "@/lib/api";
 import type { Category, MenuItem } from "@/types/api";
 
 type DietaryFilter = "ALL" | "VEG" | "NON_VEG";
@@ -25,12 +25,13 @@ export default function MenuPage() {
     let active = true;
     setLoading(true);
     setError(null);
-    fetchPublicMenu()
-      .then((res) => {
-        if (!active) return;
-        setCategories(res.categories);
-        setItems(res.items);
-      })
+    const saved = fetchSnapshot().then((snapshot) => snapshot?.menu ?? null);
+    loadWithSnapshot(fetchPublicMenu(), saved, (res) => {
+      if (!active) return;
+      setCategories(res.categories);
+      setItems(res.items);
+      setLoading(false);
+    })
       .catch((err) => {
         if (!active) return;
         setError(err instanceof Error ? err.message : "Failed to load menu.");

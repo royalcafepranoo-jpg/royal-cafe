@@ -182,6 +182,14 @@ class _LoginScreenState extends ConsumerState<LoginScreen> {
                             )
                           : const Text('Sign In'),
                     ),
+                    if (isLoading) ...[
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Connecting to server — first wake-up may take up to a minute.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 12, color: AppColors.muted),
+                      ),
+                    ],
                   ],
                 ),
               ),

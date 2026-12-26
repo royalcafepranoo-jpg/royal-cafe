@@ -5,6 +5,7 @@ import {
   computeCartLineTotalPaise,
   computeCartSubtotalPaise,
   formatINR,
+  resolveMediaUrl,
 } from "@/lib/format";
 import type { CartItem } from "@/types/api";
 
@@ -12,6 +13,11 @@ describe("format and cart calculation helpers", () => {
   it("formats paise into Indian Rupee currency cleanly", () => {
     expect(formatINR(28000)).toBe("₹280");
     expect(formatINR(12550)).toBe("₹125.50");
+  });
+
+  it("serves bundled dish photos from the website and uploads from the API", () => {
+    expect(resolveMediaUrl("/menu-photos/a.jpg", "x")).toBe("/menu-photos/a.jpg");
+    expect(resolveMediaUrl("/uploads/a.jpg", "x")).toMatch(/^https?:\/\/.+\/uploads\/a\.jpg$/);
   });
 
   it("computes line total and subtotal across variants and add-ons", () => {
