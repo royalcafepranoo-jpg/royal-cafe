@@ -10,6 +10,8 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/manrope": "^6.0.0",
+    "@fontsource-variable/playfair-display": "^6.0.0",
     "@types/leaflet": "^1.9.23",
     "leaflet": "^1.9.4",
     "lucide-react": "^0.469.0",

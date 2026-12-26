@@ -21,8 +21,8 @@ const config: Config = {
         },
       },
       fontFamily: {
-        display: ["var(--font-display)", "system-ui", "sans-serif"],
-        sans: ["var(--font-sans)", "system-ui", "sans-serif"],
+        display: ["Playfair Display Variable", "Georgia", "serif"],
+        sans: ["Manrope Variable", "system-ui", "sans-serif"],
       },
     },
   },

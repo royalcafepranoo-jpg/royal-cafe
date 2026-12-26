@@ -1,23 +1,14 @@
 import type { Metadata } from "next";
-import { Manrope, Playfair_Display } from "next/font/google";
 
 import { FloatingCartBar } from "@/components/FloatingCartBar";
 import { HeaderNav } from "@/components/HeaderNav";
 import { StoreProvider } from "@/context/StoreContext";
 
+// Bundled with the site, so builds do not depend on Google Fonts.
+import "@fontsource-variable/manrope";
+import "@fontsource-variable/playfair-display";
+
 import "./globals.css";
-
-const displayFont = Playfair_Display({
-  subsets: ["latin"],
-  weight: ["500", "600", "700", "800"],
-  variable: "--font-display",
-});
-
-const sansFont = Manrope({
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
-  variable: "--font-sans",
-});
 
 export const metadata: Metadata = {
   title: "Royal Cafe and Restaurant",
@@ -27,7 +18,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className={`${displayFont.variable} ${sansFont.variable}`}>
+    <html lang="en">
       <body className="font-sans antialiased">
         <StoreProvider>
           <div className="flex min-h-screen flex-col">
